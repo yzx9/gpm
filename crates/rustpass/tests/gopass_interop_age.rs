@@ -1016,6 +1016,9 @@ done
             return;
         }
 
+        // gopass 1.17.4 silently skips X25519 recipients starting with `age1pq` or
+        // `age1tag`. If this key matches, fscopy succeeds but only gopass can decrypt.
+        // Remove this note once CI uses gopass >= 1.17.5 (gopasspw/gopass#3711).
         let (identity, recipient) = generate_test_keypair();
         let (home, store_dir, _) = provision_gopass_store_with_gopass_recipient(&recipient);
 
