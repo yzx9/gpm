@@ -88,13 +88,13 @@ impl CryptoBackend for GpgBackend {
     ) -> Result<Zeroizing<Vec<u8>>, Error> {
         let at_rest = Zeroizing::new(at_rest.to_vec());
         let passphrase = Zeroizing::new(passphrase.to_string());
-        let armor = blocking(move || {
+        blocking(super::time_unlock(move || {
             let mut sk = parse_armored_secret_key(&at_rest)?;
             strip_passphrase(&mut sk, passphrase.as_str())?;
-            Ok(armor_secret_key(&sk)?.into_bytes())
-        })
-        .await?;
-        Ok(Zeroizing::new(armor))
+            armor_secret_key(&sk).map(String::into_bytes)
+        }))
+        .await
+        .map(Zeroizing::new)
     }
 
     async fn list_recipients(&self, view: &dyn RepoFileView) -> Result<Vec<Recipient>, Error> {

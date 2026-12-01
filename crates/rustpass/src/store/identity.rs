@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::str;
 use std::sync::Arc;
+use std::time::Instant;
 
 use crate::config::UpdateOutcome;
 use crate::crypto::{
@@ -174,7 +175,12 @@ impl Store {
     /// Returns `WrongPassphrase` if the passphrase is incorrect.
     /// Returns `NoIdentity` if no identity is configured.
     pub async fn unlock(&self, passphrase: &str) -> Result<(), Error> {
-        let encrypted_bytes = self.config.load_identity().await?;
+        let start = Instant::now();
+        let raw = self.config.read_identity().await?;
+        let read_end = Instant::now();
+        let encrypted_bytes = self.config.unseal_identity(&raw)?;
+        let unseal_end = Instant::now();
+        drop(raw);
         let itype = classify_identity(&encrypted_bytes);
 
         // Only encrypted identities populate the cache. Plaintext / unencrypted
@@ -201,6 +207,12 @@ impl Store {
             *cache = Some(zeroizing);
         }
 
+        log::debug!(
+            "identity: unlock timing identity_kind={itype:?} read_ms={} unseal_ms={} total_ms={}",
+            (read_end - start).as_millis(),
+            (unseal_end - read_end).as_millis(),
+            start.elapsed().as_millis(),
+        );
         Ok(())
     }
 

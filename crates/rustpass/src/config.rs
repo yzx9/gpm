@@ -320,6 +320,10 @@ impl Config {
     /// Returns an error if no identity has been configured or the file cannot
     /// be read.
     pub async fn load_identity(&self) -> Result<Vec<u8>, Error> {
+        self.unseal_identity(&self.read_identity().await?)
+    }
+
+    pub(crate) async fn read_identity(&self) -> Result<Vec<u8>, Error> {
         let path = self.identity_path();
         if !path.exists() {
             return Err(Error::new(
@@ -327,8 +331,11 @@ impl Config {
                 "No identity configured. Run setup first.",
             ));
         }
-        let raw = fs::read(&path).await?;
-        self.vault_seal.unseal("identity", &raw)
+        Ok(fs::read(&path).await?)
+    }
+
+    pub(crate) fn unseal_identity(&self, raw: &[u8]) -> Result<Vec<u8>, Error> {
+        self.vault_seal.unseal("identity", raw)
     }
 
     /// Delete the stored identity.

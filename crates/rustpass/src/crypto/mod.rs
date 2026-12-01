@@ -19,6 +19,8 @@
 //! callers (the Tauri command layer's `generate_age_identity`, the seal
 //! `Config` layer, integration tests) keep resolving unchanged.
 
+use std::time::Instant;
+
 use async_trait::async_trait;
 use tokio::task::spawn_blocking;
 use zeroize::Zeroizing;
@@ -156,6 +158,20 @@ pub(crate) const GPG_RECIPIENTS_FILE: &str = ".gpg-id";
 /// self-describing).
 #[allow(dead_code)] // consumed by GpgBackend (RFC 0036), not yet wired.
 pub(crate) const GPG_PUBLIC_KEYS_DIR: &str = ".public-keys";
+
+fn time_unlock<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
+    let submitted = Instant::now();
+    move || {
+        let started = Instant::now();
+        let result = work();
+        log::debug!(
+            "identity: unlock worker queue_ms={} decrypt_ms={}",
+            (started - submitted).as_millis(),
+            started.elapsed().as_millis(),
+        );
+        result
+    }
+}
 
 /// Swappable crypto backend (gopass `internal/backend/crypto.go` analogue).
 ///
@@ -336,10 +352,9 @@ impl CryptoBackend for AgeBackend {
     ) -> Result<Zeroizing<Vec<u8>>, Error> {
         let itype = classify_identity(at_rest);
         if itype == IdentityType::AgeEncrypted {
-            // scrypt unwrap (~100 ms KDF) runs on a blocking thread.
             let passphrase = Zeroizing::new(passphrase.to_string());
             let at_rest = at_rest.to_vec();
-            spawn_blocking(move || decrypt_identity(&passphrase, &at_rest))
+            spawn_blocking(time_unlock(move || decrypt_identity(&passphrase, &at_rest)))
                 .await?
                 .map(Zeroizing::new)
         } else if matches!(itype, IdentityType::SshEd25519 | IdentityType::SshRsa) {
@@ -348,7 +363,7 @@ impl CryptoBackend for AgeBackend {
             // via age's no-KDF `Unencrypted` variant.
             let pw = Zeroizing::new(passphrase.to_string());
             let at_rest = at_rest.to_vec();
-            let pem = spawn_blocking(move || {
+            let pem = spawn_blocking(time_unlock(move || {
                 let raw = str::from_utf8(&at_rest).map_err(|_| {
                     Error::new(
                         ErrorCode::InvalidIdentity,
@@ -356,7 +371,7 @@ impl CryptoBackend for AgeBackend {
                     )
                 })?;
                 crate::ssh::to_unencrypted_pem(raw, &pw)
-            })
+            }))
             .await??;
             Ok(Zeroizing::new(pem.as_str().as_bytes().to_vec()))
         } else {
