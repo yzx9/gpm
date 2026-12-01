@@ -124,7 +124,7 @@ describe("LicensesPage", () => {
     const wrapper = mountPage();
     await flushPromises();
     // Two distinct license groups.
-    const heads = wrapper.findAll(".group-head");
+    const heads = wrapper.findAll("section h2 > button");
     expect(heads.length).toBe(2);
     // MIT OR Apache-2.0 has 3 packages → listed first.
     expect(heads[0].text()).toContain("MIT OR Apache-2.0");

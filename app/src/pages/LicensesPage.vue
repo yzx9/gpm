@@ -10,6 +10,7 @@ import { fetchLicenses, filterPackages, groupLicenses } from "@/components/about
 import PackageRow from "@/components/about/PackageRow.vue";
 import BaseAlert from "@/components/base/BaseAlert.vue";
 import BaseButton from "@/components/base/BaseButton.vue";
+import BaseCard from "@/components/base/BaseCard.vue";
 import BaseHeader from "@/components/base/BaseHeader.vue";
 import BaseIcon from "@/components/base/BaseIcon.vue";
 import BaseInput from "@/components/base/BaseInput.vue";
@@ -137,20 +138,24 @@ function togglePkg(p: LicensePackage) {
 
         <!-- Grouped view -->
         <div v-if="!searching" class="flex flex-col gap-2">
-          <section v-for="group in groups" :key="group.license" class="group">
-            <BaseButton
-              variant="action"
-              class="group-head"
-              :aria-expanded="expandedGroups.has(group.license)"
-              @click="toggleGroup(group.license)"
-            >
-              <BaseIcon
-                :icon="expandedGroups.has(group.license) ? ChevronDown : ChevronRight"
-                :size="16"
-              />
-              <span class="group-license">{{ group.license }}</span>
-              <span class="group-count">{{ t("about.licenses.packageCount", group.count) }}</span>
-            </BaseButton>
+          <BaseCard v-for="group in groups" :key="group.license" as="section" class="license-card">
+            <h2>
+              <BaseButton
+                variant="link"
+                size="sm"
+                block
+                class="group-head"
+                :aria-expanded="expandedGroups.has(group.license)"
+                @click="toggleGroup(group.license)"
+              >
+                <span class="group-license">{{ group.license }}</span>
+                <span class="group-count">{{ t("about.licenses.packageCount", group.count) }}</span>
+                <BaseIcon
+                  :icon="expandedGroups.has(group.license) ? ChevronDown : ChevronRight"
+                  :size="16"
+                />
+              </BaseButton>
+            </h2>
             <ul v-if="expandedGroups.has(group.license)" class="pkg-list">
               <PackageRow
                 v-for="p in group.packages"
@@ -160,7 +165,7 @@ function togglePkg(p: LicensePackage) {
                 @toggle="togglePkg(p)"
               />
             </ul>
-          </section>
+          </BaseCard>
         </div>
 
         <!-- Search results (flat) -->
@@ -215,22 +220,18 @@ function togglePkg(p: LicensePackage) {
   align-items: baseline;
   padding: 0 0.25rem;
 }
-/* Card of bordered action pills (group-head + each PackageRow). Padded and
-   gapped so each pill's own border doesn't sit against the card border or the
-   next pill. */
-.group {
-  border: 1px solid var(--color-edge);
-  border-radius: var(--radius-md);
-  padding: 0.5rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
+.license-card {
+  padding: 0.25rem;
+}
+.license-card .pkg-list {
+  padding-inline-start: 0.75rem;
 }
 .group-license {
   flex: 1;
   font-size: var(--text-sm);
   font-weight: 600;
-  word-break: break-all;
+  text-align: start;
+  overflow-wrap: anywhere;
 }
 .group-count {
   font-size: var(--text-xs);
@@ -241,8 +242,5 @@ function togglePkg(p: LicensePackage) {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
 }
 </style>

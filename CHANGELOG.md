@@ -16,6 +16,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   your identity. Removing a key and later adding one back works from the same screen (the repository
   settings entry now routes SSH remotes there), and the form clears itself whenever the app locks.
 
+### Changed
+
+- The Licenses page uses each license name as a collapsible card title, with packages listed
+  underneath instead of in individually outlined rows.
+
 ### Fixed
 
 - Dropdown options now leave more space on both sides.
