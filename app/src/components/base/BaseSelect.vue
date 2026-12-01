@@ -246,7 +246,7 @@ function onSheetKeydown(e: KeyboardEvent) {
   align-items: center;
   gap: 0.5rem;
   min-height: 48px;
-  padding: 0.5rem 0.25rem;
+  padding: 0.5rem 1rem;
   font-size: var(--text-base);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;

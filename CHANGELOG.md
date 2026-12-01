@@ -18,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Dropdown options now leave more space on both sides.
 - Dividers between rows on the Settings page are now straight instead of curving at the ends.
 
 ### Security
