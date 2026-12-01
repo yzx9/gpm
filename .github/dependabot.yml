@@ -53,4 +53,7 @@ updates:
       interval: "weekly"
       day: "monday"
     commit-message:
-      prefix: "build(deps)"
+      prefix: "chore(deps)"
+    groups:
+      nix-inputs:
+        patterns: ["*"]
