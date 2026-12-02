@@ -18,7 +18,7 @@
   "minSymbolsAria": "Minimum symbols",
   "avoidAmbiguous": "Avoid ambiguous characters",
   "avoidAmbiguousHint": "Leaves out characters that are easy to confuse, like 0/O and 1/l.",
-  "errLength": "Length must be between 5 and 128.",
+  "errLength": "Length must be between 4 and 128.",
   "errNoGroups": "Select at least one character group.",
   "errMinValues": "Minimums must be whole numbers of 0 or more.",
   "errMinSum": "Minimum digits plus minimum symbols can't exceed the length.",

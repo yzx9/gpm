@@ -216,7 +216,7 @@ pub(crate) struct GeneratorSettings {
     /// Generator method.
     pub(crate) mode: GenerateMode,
     /// Requested length: exact for `random`, a floor for `memorable`, ignored
-    /// for `xkcd`. Clamped to `5..=128`.
+    /// for `xkcd`. Clamped to `4..=128`.
     pub(crate) length: usize,
     /// Batch size / number of passwords generated per run. Clamped to `1..=32`.
     pub(crate) count: usize,

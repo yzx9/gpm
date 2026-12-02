@@ -119,7 +119,7 @@ export interface AppConfig {
 
 /** Bounds mirrored from the Rust normalizer (`app_config.rs`); the sliders and
  *  the persistence sanitizer share them. */
-export const GENERATOR_LENGTH_MIN = 5;
+export const GENERATOR_LENGTH_MIN = 4;
 export const GENERATOR_LENGTH_MAX = 128;
 export const GENERATOR_COUNT_MIN = 1;
 export const GENERATOR_COUNT_MAX = 32;

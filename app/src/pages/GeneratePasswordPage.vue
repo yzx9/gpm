@@ -114,7 +114,7 @@ const lenPayload = computed(() => {
 
 const validationError = computed(() => {
   if (!showLength.value) return "";
-  if (!Number.isInteger(length.value) || length.value < 5 || length.value > 128) {
+  if (!Number.isInteger(length.value) || length.value < 4 || length.value > 128) {
     return t("generate.errLength");
   }
   if (!isRandom.value) return "";
@@ -445,7 +445,7 @@ useWipeOnLeave(() => {
           v-model.number="length"
           class="slider"
           type="range"
-          min="5"
+          min="4"
           max="128"
           :disabled="generating"
           :aria-label="t('generate.lengthAria')"

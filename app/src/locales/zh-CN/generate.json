@@ -18,7 +18,7 @@
   "minSymbolsAria": "最少符号位数",
   "avoidAmbiguous": "避免易混淆字符",
   "avoidAmbiguousHint": "排除容易看错的字符，例如 0/O 和 1/l。",
-  "errLength": "长度必须在 5 到 128 之间。",
+  "errLength": "长度必须在 4 到 128 之间。",
   "errNoGroups": "请至少选择一个字符组。",
   "errMinValues": "最少位数必须是大于等于 0 的整数。",
   "errMinSum": "最少数字位数与最少符号位数之和不能超过长度。",
