@@ -14,8 +14,8 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@lucide/vue": "^1.81.0",
-    "@tauri-apps/api": "^2.12.5",
+    "@lucide/vue": "^1.83.0",
+    "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-clipboard-manager": "^2",
     "@tauri-apps/plugin-notification": "^2.8.1",
     "@tauri-apps/plugin-opener": "^2.7.3",
@@ -26,7 +26,7 @@
   "devDependencies": {
     "@intlify/unplugin-vue-i18n": "^11.2.8",
     "@tailwindcss/vite": "^4.3.5",
-    "@tauri-apps/cli": "^2.12.6",
+    "@tauri-apps/cli": "^2.13.0",
     "@vitejs/plugin-vue": "^6.0.11",
     "@vue/test-utils": "^2.6.0",
     "jsdom": "^31.0.1",
