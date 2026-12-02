@@ -70,6 +70,9 @@ const GROUP_DEFS: { key: keyof CharGroups; label: string; chars: string }[] = [
   { key: "symbols", label: "!@#$%^&*-_=+?", chars: "!@#$%^&*-_=+?" },
 ];
 
+// Mirror of rustpass's AMBIGUOUS set — keep in sync
+const AMBIGUOUS = "0ODQ1IlB8G6S5Z2";
+
 function groupLabel(key: keyof CharGroups): string {
   const labels: Record<keyof CharGroups, string> = {
     upper: t("generate.groupUpper"),
@@ -80,11 +83,14 @@ function groupLabel(key: keyof CharGroups): string {
   return labels[key];
 }
 
-const selectedCharset = computed(() =>
-  GROUP_DEFS.filter((g) => groups.value[g.key])
+const selectedCharset = computed(() => {
+  const chars = GROUP_DEFS.filter((g) => groups.value[g.key])
     .map((g) => g.chars)
-    .join(""),
-);
+    .join("");
+  return isRandom.value && avoidAmbiguous.value
+    ? [...chars].filter((c) => !AMBIGUOUS.includes(c)).join("")
+    : chars;
+});
 
 const isRandom = computed(() => mode.value === "random");
 // Length only applies to random (exact) and memorable (a minimum). xkcd is a
@@ -242,7 +248,6 @@ async function onGenerate() {
       strict: false,
       minDigits: isRandom.value ? minDigits.value : 0,
       minSymbols: isRandom.value ? minSymbols.value : 0,
-      avoidAmbiguous: isRandom.value ? avoidAmbiguous.value : false,
       count: safeCount.value,
     });
     // A lock, a newer generate, or an unmount superseded this call — drop it.

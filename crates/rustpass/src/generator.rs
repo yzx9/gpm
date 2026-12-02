@@ -51,7 +51,7 @@ pub enum GenerateMode {
 
 /// Parameters for [`generate_password`]. Mirrors the relevant fields of gopass's
 /// create-wizard `Attribute`, extended with the standalone generator's minimum
-/// class counts and ambiguous-character switch.
+/// class counts.
 #[derive(Debug, Clone, Copy)]
 pub struct GenerateOptions<'a> {
     /// Generator method (ignored when `charset` is set — the charset locks it).
@@ -71,9 +71,6 @@ pub struct GenerateOptions<'a> {
     pub min_digits: usize,
     /// Minimum number of symbols in a random/charset password. `0` disables.
     pub min_symbols: usize,
-    /// Remove visually ambiguous characters (`0ODQ1IlB8G6S5Z2`) from an explicit
-    /// `charset`. The default random alphabet already omits them.
-    pub avoid_ambiguous: bool,
 }
 
 /// Generate a password per `opts`, mirroring gopass's create-wizard semantics.
@@ -99,7 +96,6 @@ pub fn generate_password(opts: &GenerateOptions<'_>) -> Result<Zeroizing<String>
             opts.strict,
             opts.min_digits,
             opts.min_symbols,
-            opts.avoid_ambiguous,
         ),
         None => match opts.mode {
             GenerateMode::Random => random_chars(
@@ -126,7 +122,6 @@ pub fn generate_password(opts: &GenerateOptions<'_>) -> Result<Zeroizing<String>
 
 /// Charset-driven generation (the PIN path): random over `charset`, length
 /// clamped to `[min, max]`, `strict` enforces all classes present in the charset.
-#[allow(clippy::too_many_arguments)]
 fn generate_from_charset(
     charset: &str,
     min_len: Option<usize>,
@@ -134,20 +129,12 @@ fn generate_from_charset(
     strict: bool,
     min_digits: usize,
     min_symbols: usize,
-    avoid_ambiguous: bool,
 ) -> Result<Zeroizing<String>, Error> {
-    let alphabet: Vec<u8> = charset
-        .bytes()
-        .filter(|&b| !avoid_ambiguous || !AMBIGUOUS.contains(&b))
-        .collect();
+    let alphabet: Vec<u8> = charset.bytes().collect();
     if alphabet.is_empty() {
         return Err(Error::new(
             ErrorCode::StoreError,
-            if charset.is_empty() {
-                "password charset is empty"
-            } else {
-                "password charset is empty after removing ambiguous characters"
-            },
+            "password charset is empty",
         ));
     }
     random_chars(
@@ -401,7 +388,6 @@ mod tests {
             strict: false,
             min_digits: 0,
             min_symbols: 0,
-            avoid_ambiguous: false,
         };
         for _ in 0..16 {
             let pw = generate_password(&opts).unwrap();
@@ -425,7 +411,6 @@ mod tests {
             strict: false,
             min_digits: 0,
             min_symbols: 0,
-            avoid_ambiguous: false,
         };
         assert!(generate_password(&opts).is_err());
     }
@@ -440,7 +425,6 @@ mod tests {
             strict: false,
             min_digits: 0,
             min_symbols: 0,
-            avoid_ambiguous: false,
         };
         let alpha = default_alphabet();
         for _ in 0..32 {
@@ -468,7 +452,6 @@ mod tests {
             strict: true,
             min_digits: 0,
             min_symbols: 0,
-            avoid_ambiguous: false,
         };
         let pw = generate_password(&opts).unwrap();
         let bytes = pw.as_bytes();
@@ -514,7 +497,6 @@ mod tests {
             strict: false,
             min_digits: 0,
             min_symbols: 0,
-            avoid_ambiguous: false,
         };
         for _ in 0..16 {
             let pw = generate_password(&opts).unwrap();
@@ -533,7 +515,6 @@ mod tests {
             strict: false,
             min_digits: 0,
             min_symbols: 0,
-            avoid_ambiguous: false,
         };
         let pw = generate_password(&opts).unwrap();
         let s = &*pw;
@@ -551,7 +532,6 @@ mod tests {
             strict: false,
             min_digits: 4,
             min_symbols: 3,
-            avoid_ambiguous: false,
         };
         for _ in 0..64 {
             let pw = generate_password(&opts).unwrap();
@@ -583,7 +563,6 @@ mod tests {
             strict: true,
             min_digits: 1,
             min_symbols: 1,
-            avoid_ambiguous: false,
         };
         for _ in 0..16 {
             let pw = generate_password(&opts).unwrap();
@@ -600,25 +579,6 @@ mod tests {
     }
 
     #[test]
-    fn avoid_ambiguous_filters_the_requested_charset() {
-        // Filtering leaves only "A"; every generated char must be "A".
-        let opts = GenerateOptions {
-            mode: GenerateMode::Random,
-            charset: Some("A0"),
-            min_len: Some(8),
-            max_len: Some(8),
-            strict: false,
-            min_digits: 0,
-            min_symbols: 0,
-            avoid_ambiguous: true,
-        };
-        for _ in 0..16 {
-            let pw = generate_password(&opts).unwrap();
-            assert_eq!(pw.as_str(), "A".repeat(8).as_str());
-        }
-    }
-
-    #[test]
     fn impossible_class_quotas_are_an_error() {
         // Sum of minimums exceeds the length.
         let too_many = GenerateOptions {
@@ -629,7 +589,6 @@ mod tests {
             strict: false,
             min_digits: 2,
             min_symbols: 2,
-            avoid_ambiguous: false,
         };
         assert!(generate_password(&too_many).is_err());
 
@@ -642,7 +601,6 @@ mod tests {
             strict: false,
             min_digits: 1,
             min_symbols: 0,
-            avoid_ambiguous: false,
         };
         assert!(generate_password(&no_digits).is_err());
 
@@ -654,24 +612,8 @@ mod tests {
             strict: false,
             min_digits: 0,
             min_symbols: 1,
-            avoid_ambiguous: false,
         };
         assert!(generate_password(&no_symbols).is_err());
-    }
-
-    #[test]
-    fn avoid_ambiguous_can_empty_the_charset() {
-        let opts = GenerateOptions {
-            mode: GenerateMode::Random,
-            charset: Some("0O"),
-            min_len: Some(8),
-            max_len: Some(8),
-            strict: false,
-            min_digits: 0,
-            min_symbols: 0,
-            avoid_ambiguous: true,
-        };
-        assert!(generate_password(&opts).is_err());
     }
 
     #[test]
@@ -684,7 +626,6 @@ mod tests {
             strict: false,
             min_digits: 0,
             min_symbols: 0,
-            avoid_ambiguous: false,
         };
         for _ in 0..16 {
             let pw = generate_password(&opts).unwrap();
@@ -704,7 +645,6 @@ mod tests {
             strict: false,
             min_digits: 0,
             min_symbols: 0,
-            avoid_ambiguous: false,
         };
         let pw = generate_password(&opts).unwrap();
         let s = &*pw;
@@ -725,7 +665,6 @@ mod tests {
                 strict: false,
                 min_digits: 0,
                 min_symbols: 0,
-                avoid_ambiguous: false,
             };
             let pw = generate_password(&opts).unwrap();
             let s = &*pw;
@@ -777,7 +716,6 @@ mod tests {
                 strict: false,
                 min_digits: 0,
                 min_symbols: 0,
-                avoid_ambiguous: false,
             };
             let pw = generate_password(&opts).unwrap();
             assert!(!pw.is_empty(), "{mode:?} returned empty");
@@ -818,7 +756,6 @@ mod tests {
             strict: true,
             min_digits: 0,
             min_symbols: 0,
-            avoid_ambiguous: false,
         };
         let err = generate_password(&opts).unwrap_err();
         assert_eq!(err.code, "STORE_ERROR");

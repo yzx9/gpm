@@ -334,8 +334,6 @@ export interface GenerateOptions {
   minDigits?: number;
   /** Minimum symbols required in a random/charset password (0 = no minimum). */
   minSymbols?: number;
-  /** Strip visually ambiguous characters from an explicit charset. */
-  avoidAmbiguous?: boolean;
 }
 
 /** Fill the advanced-generator defaults for callers that only use gopass's
@@ -345,7 +343,6 @@ function generatorPayload(opts: GenerateOptions) {
     ...opts,
     minDigits: opts.minDigits ?? 0,
     minSymbols: opts.minSymbols ?? 0,
-    avoidAmbiguous: opts.avoidAmbiguous ?? false,
   };
 }
 
