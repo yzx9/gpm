@@ -197,7 +197,7 @@ pub(crate) fn clamp_gate_idle(mode: GateIdle) -> GateIdle {
 /// Standalone generator bounds shared by the persistence normalizer and the
 /// frontend's mirror in `api/system.ts`. Keep these in sync with the slider
 /// ranges: an out-of-range value arriving over IPC is clamped, never persisted.
-const GENERATOR_LENGTH_MIN: usize = 5;
+const GENERATOR_LENGTH_MIN: usize = 4;
 const GENERATOR_LENGTH_MAX: usize = 128;
 const GENERATOR_COUNT_MIN: usize = 1;
 const GENERATOR_COUNT_MAX: usize = 32;
