@@ -129,6 +129,10 @@ const validationError = computed(() => {
   return "";
 });
 
+const generatedStatus = computed(() =>
+  current.value.length > 0 ? t("generate.generatedStatus") : "",
+);
+
 // ── Settings persistence ───────────────────────────────────────────────────
 function applySettings(settings: GeneratorSettings) {
   mode.value = settings.mode;
@@ -390,7 +394,8 @@ useWipeOnLeave(() => {
         @change="onModeChange"
       />
 
-      <div class="result-card" aria-live="polite">
+      <div class="result-card">
+        <p class="sr-only" role="status" aria-live="polite">{{ generatedStatus }}</p>
         <ul v-if="current.length" class="result-list" role="list">
           <li v-for="entry in current" :key="entry.id" class="result-row current-row">
             <code class="result-pw current-pw">{{ entry.value }}</code>

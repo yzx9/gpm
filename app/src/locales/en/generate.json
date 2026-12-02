@@ -33,6 +33,7 @@
   "genFailed": "Could not generate passwords",
   "settingsSaveFailed": "Could not save generator settings.",
   "emptyResult": "Your generated password will appear here.",
+  "generatedStatus": "Passwords generated.",
   "history": "History",
   "historyHint": "Earlier passwords stay on this screen only — they are cleared when you leave or lock.",
   "emptyHistory": "Generated passwords appear here.",
