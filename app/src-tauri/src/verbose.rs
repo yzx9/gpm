@@ -78,6 +78,10 @@ pub(crate) fn arm_verbose_timer<R: Runtime>(state: &AppState, app: &AppHandle<R>
     let generation_cell = state.verbose_generation.clone();
     let app_handle = app.clone();
 
+    log::debug!(
+        "verbose timer: spawning (tokio_current={})",
+        tokio::runtime::Handle::try_current().is_ok()
+    );
     let task: JoinHandle<()> = tokio::spawn(async move {
         sleep(Duration::from_secs(remaining)).await;
         // Stale-task guard: a fresh arm or a disarm bumped the generation.
@@ -88,6 +92,7 @@ pub(crate) fn arm_verbose_timer<R: Runtime>(state: &AppState, app: &AppHandle<R>
         revert_verbose(state.inner(), &app_handle).await;
     });
     *handle = Some(task);
+    log::debug!("verbose timer: armed");
 }
 
 /// Disarm the verbose timer (cancel any in-flight revert). Bumps the generation
