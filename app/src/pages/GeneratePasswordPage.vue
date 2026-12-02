@@ -314,10 +314,13 @@ function onAvoidAmbiguousChange(enabled: boolean) {
 }
 
 /** Copy one generated password; the backend arms the configured clipboard auto-clear. */
-async function onCopyRow(pw: string) {
+async function onCopyRow(id: number) {
   try {
     await ensureClipboardNotifyPermission();
-    await copyGeneratedPassword(pw, clipboardNotifyText());
+    const entry =
+      current.value.find((e) => e.id === id) ?? history.value.find((e) => e.id === id);
+    if (!entry) return; // wiped (lock/unmount) while the permission prompt was open
+    await copyGeneratedPassword(entry.value, clipboardNotifyText());
     toast.success(t("common.toast.copied"));
   } catch (e) {
     const appError = e as AppError;
@@ -403,7 +406,7 @@ useWipeOnLeave(() => {
               variant="secondary"
               size="sm"
               :aria-label="t('generate.copyAria')"
-              @click="onCopyRow(entry.value)"
+              @click="onCopyRow(entry.id)"
             >
               <BaseIcon :icon="Copy" />
             </BaseButton>
@@ -556,7 +559,7 @@ useWipeOnLeave(() => {
             variant="secondary"
             size="sm"
             :aria-label="t('generate.copyAria')"
-            @click="onCopyRow(entry.value)"
+            @click="onCopyRow(entry.id)"
           >
             <BaseIcon :icon="Copy" />
           </BaseButton>
