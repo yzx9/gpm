@@ -14,13 +14,14 @@ use zeroize::Zeroizing;
 /// result is drawn from that alphabet (e.g. a digits-only PIN); otherwise the
 /// selected `mode` (random/memorable/xkcd) drives it.
 #[tauri::command]
-#[allow(clippy::needless_pass_by_value)]
 pub(crate) async fn generate_password(
     mode: GenerateMode,
     charset: Option<String>,
     min_len: Option<usize>,
     max_len: Option<usize>,
     strict: bool,
+    min_digits: usize,
+    min_symbols: usize,
 ) -> Result<Zeroizing<String>, Error> {
     rustpass::generate_password(&GenerateOptions {
         mode,
@@ -28,6 +29,8 @@ pub(crate) async fn generate_password(
         min_len,
         max_len,
         strict,
+        min_digits,
+        min_symbols,
     })
 }
 
@@ -49,13 +52,18 @@ fn clamp_count(count: usize) -> usize {
 /// cleared there on lock/unmount/regenerate like other shown secrets — the
 /// `WebView`'s copy is ordinary JS strings, not `Zeroizing`.
 #[tauri::command]
-#[allow(clippy::needless_pass_by_value)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "keep the Tauri IPC arguments flat"
+)]
 pub(crate) async fn generate_password_batch(
     mode: GenerateMode,
     charset: Option<String>,
     min_len: Option<usize>,
     max_len: Option<usize>,
     strict: bool,
+    min_digits: usize,
+    min_symbols: usize,
     count: usize,
 ) -> Result<Vec<Zeroizing<String>>, Error> {
     let opts = GenerateOptions {
@@ -64,6 +72,8 @@ pub(crate) async fn generate_password_batch(
         min_len,
         max_len,
         strict,
+        min_digits,
+        min_symbols,
     };
     let n = clamp_count(count);
     let mut out = Vec::with_capacity(n);
