@@ -52,6 +52,10 @@ fn clamp_count(count: usize) -> usize {
 /// cleared there on lock/unmount/regenerate like other shown secrets — the
 /// `WebView`'s copy is ordinary JS strings, not `Zeroizing`.
 #[tauri::command]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "keep the Tauri IPC arguments flat"
+)]
 pub(crate) async fn generate_password_batch(
     mode: GenerateMode,
     charset: Option<String>,

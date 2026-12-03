@@ -80,12 +80,12 @@ describe("GeneratePasswordPage", () => {
     expect(lastGenerateArgs()).toEqual(
       expect.objectContaining({
         mode: "random",
-        count: 1,
+        count: 10,
         minLen: 24,
         maxLen: 24,
         minDigits: 1,
         minSymbols: 1,
-        avoidAmbiguous: true,
+        charset: expect.stringMatching(/^[^0ODQ1IlB8G6S5Z2]+$/),
       }),
     );
     expect(wrapper.findAll(".current-row")).toHaveLength(1);
@@ -119,7 +119,6 @@ describe("GeneratePasswordPage", () => {
         charset: null,
         minDigits: 0,
         minSymbols: 0,
-        avoidAmbiguous: false,
       }),
     );
     expect(wrapper.findAll(".current-row")).toHaveLength(2);
@@ -132,7 +131,7 @@ describe("GeneratePasswordPage", () => {
       get_app_config: () => Promise.reject({ code: "CONFIG_ERROR", message: "boom" }),
     });
 
-    expect(lastGenerateArgs()).toEqual(expect.objectContaining({ mode: "random", count: 1 }));
+    expect(lastGenerateArgs()).toEqual(expect.objectContaining({ mode: "random", count: 10 }));
     expect(wrapper.findAll(".current-row")).toHaveLength(1);
   });
 
@@ -144,7 +143,7 @@ describe("GeneratePasswordPage", () => {
     await flushPromises();
 
     expect(lastGenerateArgs()).toEqual(
-      expect.objectContaining({ mode: "xkcd", minLen: null, maxLen: null, count: 1 }),
+      expect.objectContaining({ mode: "xkcd", minLen: null, maxLen: null, count: 10 }),
     );
     expect(lastSavedSettings()).toEqual(expect.objectContaining({ mode: "xkcd" }));
     expect(wrapper.find("#g-length").exists()).toBe(false);
@@ -183,7 +182,6 @@ describe("GeneratePasswordPage", () => {
         charset: "!@#$%^&*-_=+?",
         minDigits: 0,
         minSymbols: 2,
-        avoidAmbiguous: true,
         minLen: 16,
         maxLen: 16,
       }),
@@ -230,13 +228,15 @@ describe("GeneratePasswordPage", () => {
     expect(
       (wrapper.findAll('input[type="checkbox"]')[3]!.element as HTMLInputElement).checked,
     ).toBe(true);
-    expect(lastGenerateArgs()).toEqual(
-      expect.objectContaining({ charset: "!@#$%^&*-_=+?" }),
-    );
+    expect(lastGenerateArgs()).toEqual(expect.objectContaining({ charset: "!@#$%^&*-_=+?" }));
   });
 
-  it("the avoid-ambiguous toggle flows through and persists", async () => {
-    const { wrapper } = await mountPage();
+  it("filters the request charset but persists the avoid-ambiguous preference", async () => {
+    const { wrapper } = await mountPage({
+      get_app_config: () =>
+        configWith({ upper: false, lower: false, symbols: false, minSymbols: 0 }),
+    });
+    expect(lastGenerateArgs().charset).toBe("3479");
 
     // BaseOnOffToggle: On is the first pill, Off is the second.
     await wrapper
@@ -244,7 +244,8 @@ describe("GeneratePasswordPage", () => {
       .trigger("change");
     await flushPromises();
 
-    expect(lastGenerateArgs()).toEqual(expect.objectContaining({ avoidAmbiguous: false }));
+    expect(lastGenerateArgs().charset).toBe("0123456789");
+    expect(lastGenerateArgs()).not.toHaveProperty("avoidAmbiguous");
     expect(lastSavedSettings()).toEqual(expect.objectContaining({ avoidAmbiguous: false }));
   });
 

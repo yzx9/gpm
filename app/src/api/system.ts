@@ -145,7 +145,7 @@ export interface GeneratorSettings {
 export const DEFAULT_GENERATOR_SETTINGS: Readonly<GeneratorSettings> = {
   mode: "random",
   length: 24,
-  count: 1,
+  count: 10,
   upper: true,
   lower: true,
   digits: true,

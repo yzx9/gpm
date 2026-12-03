@@ -322,8 +322,7 @@ function onAvoidAmbiguousChange(enabled: boolean) {
 async function onCopyRow(id: number) {
   try {
     await ensureClipboardNotifyPermission();
-    const entry =
-      current.value.find((e) => e.id === id) ?? history.value.find((e) => e.id === id);
+    const entry = current.value.find((e) => e.id === id) ?? history.value.find((e) => e.id === id);
     if (!entry) return; // wiped (lock/unmount) while the permission prompt was open
     await copyGeneratedPassword(entry.value, clipboardNotifyText());
     toast.success(t("common.toast.copied"));

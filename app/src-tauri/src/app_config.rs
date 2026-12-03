@@ -238,7 +238,7 @@ impl Default for GeneratorSettings {
         Self {
             mode: GenerateMode::Random,
             length: 24,
-            count: 1,
+            count: 10,
             upper: true,
             lower: true,
             digits: true,
@@ -2048,7 +2048,7 @@ mod tests {
         );
         let g = GeneratorSettings::default();
         assert_eq!(g.mode, GenerateMode::Random);
-        assert_eq!((g.length, g.count), (24, 1));
+        assert_eq!((g.length, g.count), (24, 10));
         assert!(g.upper && g.lower && g.digits && g.symbols);
         assert!(g.avoid_ambiguous);
     }
