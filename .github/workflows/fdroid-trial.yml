@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+name: F-Droid v0.20.1 reproducibility trial
+
+on:
+  push:
+    branches: [fdroid-repro-trial]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      BUILDSERVER: registry.gitlab.com/fdroid/fdroidserver@sha256:1ea8bef1820bff06c2974e31b4fc4c79c364cd24231b86e71fa4b926797e0dac
+      APK: xyz.yzx9.gpm_20001.apk
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build unsigned APK inside the F-Droid image
+        shell: bash
+        run: |
+          # Only the container's SDK is used; reclaim space on this disposable hosted VM.
+          du -sh /usr/local/lib/android/sdk && sudo rm -rf /usr/local/lib/android/sdk
+          docker run --name fdroid-trial \
+            -v "$GITHUB_WORKSPACE/.github/fdroid-trial:/trial:ro" \
+            --entrypoint /bin/bash "$BUILDSERVER" -ec '
+              install -d -o vagrant -g vagrant /build /opt/fdroidserver
+              exec sudo -H -u vagrant bash /trial/build.sh
+            '
+          docker cp "fdroid-trial:/build/tmp/$APK" "$APK"
+
+      - name: Compare with the two local F-Droid builds of v0.20.1
+        run: |
+          sha256sum "$APK"
+          printf '%s  %s\n' f65f29a4a5ad8b56011fa17f7ac96d7f155ea0993400e45d08e71a5abebc503c "$APK" | sha256sum --check
+
+      - name: Keep unsigned APK for comparison even on digest mismatch
+        if: ${{ !cancelled() && hashFiles('xyz.yzx9.gpm_20001.apk') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: fdroid-trial-unsigned
+          path: xyz.yzx9.gpm_20001.apk
+          retention-days: 7
+          compression-level: 0
