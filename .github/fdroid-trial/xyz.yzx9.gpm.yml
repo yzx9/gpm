@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+Categories:
+  - Password & 2FA
+License: Apache-2.0
+SourceCode: https://github.com/yzx9/gpm
+IssueTracker: https://github.com/yzx9/gpm/issues
+Changelog: https://github.com/yzx9/gpm/blob/HEAD/CHANGELOG.md
+
+AutoName: gpm
+Summary: Manage and sync gopass password stores over Git
+Description: Open age- or OpenPGP-encrypted password stores and sync them with your
+  own Git repository.
+
+RepoType: git
+Repo: https://github.com/yzx9/gpm.git
+
+Builds:
+  - versionName: 0.20.1
+    versionCode: 20001
+    commit: fe2970aeb04d19f8cd1695560ac3ab201163a6eb
+    sudo:
+      - apt-get update
+      - apt-get install -y --no-install-recommends build-essential cmake perl pkg-config
+        libssl-dev clang libclang-dev rustup
+      - sdkmanager 'cmdline-tools;16.0' 'platforms;android-36' 'build-tools;35.0.0'
+        'cmake;3.22.1' platform-tools
+    output:
+      app/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
+    prebuild:
+      - rustup toolchain install 1.98.1 --profile minimal --target aarch64-linux-android
+        --target armv7-linux-androideabi --target i686-linux-android --target x86_64-linux-android
+      - mkdir -p "$HOME/gpm-tools"/{node,pnpm,bin}
+      - pushd "$HOME/gpm-tools"
+      - curl -fLsS --retry 3 https://registry.npmjs.org/node-linux-x64/-/node-linux-x64-24.15.0.tgz
+        -o node.tgz
+      - test "$(openssl dgst -sha512 -binary node.tgz | openssl base64 -A)" =
+        G35ERldRkV41Igf2JarykT89NfwENelshM1G2HcGUwFMMQcoL54Q2e4jr/SndyWVoWBsMho5uyesryyTH7WXVA==
+      - tar -xf node.tgz --strip-components=1 -C node
+      - curl -fLsS --retry 3 https://registry.npmjs.org/pnpm/-/pnpm-11.25.0.tgz -o
+        pnpm.tgz
+      - test "$(openssl dgst -sha512 -binary pnpm.tgz | openssl base64 -A)" =
+        XN6SW08HX3Jetx+64YpC/+eEUkeJ8ZthxzHLhyHsKKruFg4BqNWvT+2ypCzb8wDv4j2zVrDUoXtNY+EfirfJVg==
+      - tar -xf pnpm.tgz --strip-components=1 -C pnpm
+      - ln -sf ../node/bin/node bin/node
+      - ln -sf ../pnpm/bin/pnpm.mjs bin/pnpm
+      - popd
+    build:
+      - export RUSTUP_TOOLCHAIN=1.98.1 JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+      - export ANDROID_HOME=$$SDK$$ ANDROID_SDK_ROOT=$$SDK$$ NDK_HOME=$$NDK$$ ANDROID_NDK_ROOT=$$NDK$$
+      - ndkbin="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+      - export PATH="$HOME/gpm-tools/bin:$ndkbin:$PATH"
+      - export CC_aarch64_linux_android="$ndkbin/aarch64-linux-android28-clang" CC_armv7_linux_androideabi="$ndkbin/armv7a-linux-androideabi28-clang"
+      - export CC_i686_linux_android="$ndkbin/i686-linux-android28-clang" CC_x86_64_linux_android="$ndkbin/x86_64-linux-android28-clang"
+      - pnpm install --frozen-lockfile
+      - sh scripts/gen-icons.sh
+      - pnpm -C app tauri android build --apk
+    ndk: r29
+
+AutoUpdateMode: None
+UpdateCheckMode: None
+CurrentVersion: 0.20.1
+CurrentVersionCode: 20001
