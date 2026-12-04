@@ -1,0 +1,53 @@
+Categories:
+  - Password & 2FA
+License: Apache-2.0
+SourceCode: https://github.com/yzx9/gpm
+IssueTracker: https://github.com/yzx9/gpm/issues
+Changelog: https://github.com/yzx9/gpm/blob/HEAD/CHANGELOG.md
+
+AutoName: gpm
+Summary: Manage and sync gopass password stores over Git
+Description: Open age- or OpenPGP-encrypted password stores and sync them with your
+  own Git repository.
+
+RepoType: git
+Repo: https://github.com/yzx9/gpm.git
+
+Builds:
+  - versionName: 0.20.1
+    versionCode: 20001
+    commit: 8d22d6464a02fc29124c0e77bc4f63631c581b69
+    sudo:
+      - apt-get update
+      - apt-get install -y --no-install-recommends build-essential cmake perl pkg-config
+        libssl-dev clang libclang-dev rustup xz-utils
+      - sdkmanager 'cmdline-tools;16.0' 'platforms;android-36' 'build-tools;35.0.0'
+        'cmake;3.22.1' platform-tools
+    output: app/src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk
+    prebuild:
+      - rustup toolchain install 1.100.1 --profile minimal --target aarch64-linux-android
+        --target armv7-linux-androideabi --target i686-linux-android --target x86_64-linux-android
+      - mkdir -p "$HOME/gpm-node"
+      - pushd "$HOME/gpm-node"
+      - curl -fLsS --retry 3 https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-x64.tar.xz
+        -o node.tar.xz
+      - echo '5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864  node.tar.xz'
+        | sha256sum -c -
+      - tar -xJf node.tar.xz --strip-components=1
+      - popd
+    build:
+      - export RUSTUP_TOOLCHAIN=1.100.1 JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+      - export ANDROID_HOME=$$SDK$$ ANDROID_SDK_ROOT=$$SDK$$ NDK_HOME=$$NDK$$ ANDROID_NDK_ROOT=$$NDK$$
+      - ndkbin="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+      - export PATH="$HOME/gpm-node/bin:$ndkbin:$PATH"
+      - export CC_aarch64_linux_android="$ndkbin/aarch64-linux-android28-clang" CC_armv7_linux_androideabi="$ndkbin/armv7a-linux-androideabi28-clang"
+      - export CC_i686_linux_android="$ndkbin/i686-linux-android28-clang" CC_x86_64_linux_android="$ndkbin/x86_64-linux-android28-clang"
+      - npm ci
+      - sh scripts/gen-icons.sh
+      - npm run tauri -w app -- android build --apk
+    ndk: 30.0.16248370
+
+AutoUpdateMode: None
+UpdateCheckMode: None
+CurrentVersion: 0.20.1
+CurrentVersionCode: 20001
