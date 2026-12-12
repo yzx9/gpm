@@ -24,8 +24,7 @@ Builds:
         libssl-dev clang libclang-dev rustup
       - sdkmanager 'cmdline-tools;16.0' 'platforms;android-36' 'build-tools;35.0.0'
         'cmake;3.22.1' platform-tools
-    output:
-      app/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
+    output: app/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
     prebuild:
       - rustup toolchain install 1.98.1 --profile minimal --target aarch64-linux-android
         --target armv7-linux-androideabi --target i686-linux-android --target x86_64-linux-android
