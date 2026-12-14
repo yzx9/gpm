@@ -20,8 +20,8 @@
     "@tauri-apps/plugin-notification": "^2.8.1",
     "@tauri-apps/plugin-opener": "^2.7.3",
     "vue": "^3.5.47",
-    "vue-i18n": "^11.4.27",
-    "vue-router": "^5.6.1"
+    "vue-i18n": "^11.4.28",
+    "vue-router": "^5.7.0"
   },
   "devDependencies": {
     "@intlify/unplugin-vue-i18n": "^11.2.8",
@@ -29,7 +29,7 @@
     "@tauri-apps/cli": "^2.13.0",
     "@vitejs/plugin-vue": "^6.1.1",
     "@vue/test-utils": "^2.6.0",
-    "jsdom": "^31.0.1",
+    "jsdom": "^31.1.0",
     "tailwindcss": "^4.3.3",
     "typescript": "~6.0.3",
     "vite": "^8.4.2",
