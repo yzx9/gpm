@@ -40,7 +40,7 @@ jobs:
 
       - name: Keep unsigned APK for comparison even on digest mismatch
         if: ${{ !cancelled() && hashFiles('xyz.yzx9.gpm_20001.apk') != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fdroid-trial-unsigned
           path: xyz.yzx9.gpm_20001.apk
