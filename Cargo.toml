@@ -56,7 +56,7 @@ openssl = "0.10"
 # `ForeignType` trait for `X509::as_ptr` in the Android CA-load path; same 0.3.x
 # openssl already pulls in, so this resolves no new crate version.
 foreign-types = "0.3"
-walkdir = "2"
+walkdir = "3"
 nucleo-matcher = "0.3"
 tokio = { version = "1", features = ["time"] }
 tempfile = "3"
