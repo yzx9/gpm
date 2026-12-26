@@ -20,11 +20,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Scrolling through large stores on the home screen is smoother, even after loading many pages.
 - The Licenses page uses each license name as a collapsible card title, with packages listed
   underneath instead of in individually outlined rows.
 
 ### Fixed
 
+- Retrying a failed sync now runs the sync again and keeps your search filter.
+- A failed search in an empty store no longer shows “No matches”.
 - Dropdown options now leave more space on both sides.
 - Dividers between rows on the Settings page are now straight instead of curving at the ends.
 

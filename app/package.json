@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@lucide/vue": "^1.94.0",
+    "@tanstack/vue-virtual": "^3.14.4",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-clipboard-manager": "^2",
     "@tauri-apps/plugin-notification": "^2.8.1",
