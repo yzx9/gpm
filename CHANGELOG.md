@@ -9,6 +9,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Post-quantum age keys.** Choose **Age (PQ)** when creating a store, or import an existing hybrid
+  age key to read and write entries. All clients need PQ support. Classic age stays the default, and
+  existing stores are not migrated.
+- OpenPGP stores can now use standard hybrid encryption subkeys. A store with classic recipients
+  still depends on those keys for confidentiality.
+
 - **SSH key rotation.** The SSH key screen can now **replace** a stored key in place: paste a new
   private key (with its passphrase) or generate a fresh keypair right there. The new key is checked
   against your git server before anything is saved, so a mistyped, malformed, or revoked key is
@@ -23,10 +29,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Import a single passphrase-protected age identity in binary or ASCII-armored form. Setup shows the
+  key type after unlocking and ignores results from removed or replaced files.
+- If the first push fails, retrying pushes the saved store without asking you to create it again.
+
 - Dropdown options now leave more space on both sides.
 - Dividers between rows on the Settings page are now straight instead of curving at the ends.
 
 ### Security
+
+- Saving now stops if an age recipient cannot be read or a GPG recipient requires a specific subkey
+  (`!`) that cannot be honored. This prevents silently leaving out a recipient or using the wrong
+  key.
+- Setup preserves passphrase protection for native age keys. It rejects age-wrapped SSH keys and GPG
+  imports without a passphrase instead of leaving them unprotected.
 
 - **A half-typed access token no longer survives a lock.** The access-token page's replace field
   kept its contents behind the lock screen; it now clears the moment the app locks — and if a draft

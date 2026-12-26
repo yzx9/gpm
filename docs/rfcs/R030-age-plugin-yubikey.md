@@ -93,8 +93,7 @@ in cost or testability:
   not a decryptable blob, so "unlock" means physical presence plus a YubiKey PIN at decrypt time.
   That needs per-operation PIN plumbing the app does not have today, plus a frontend prompt, and it
   can never run on Android. Until that lands, plugin _identities_ are recognized but rejected as
-  not-yet-supported (the same pattern used for post-quantum keys), while plugin _recipients_ are
-  fully supported.
+  not-yet-supported, while plugin _recipients_ are fully supported.
 
 1. **Recognize everywhere.** A new "plugin" key/identity type, detected by prefix, for both
    recipients (`age1<plugin>1...`, excluding the already-special-cased post-quantum encoding) and
@@ -150,7 +149,7 @@ in cost or testability:
 
 ## Depends on / Supersedes
 
-Builds on the existing recipient/identity classification and the post-quantum special-case precedent
-(0008). The follow-on — native in-process YubiKey support on Android (USB/NFC PIV without the
-subprocess) — is left as a separate future RFC; this one records why the desktop plugin path is the
-right first step and why Android must wait for it.
+Builds on the existing recipient/identity classification and the native post-quantum key handling.
+The follow-on — native in-process YubiKey support on Android (USB/NFC PIV without the subprocess) —
+is left as a separate future RFC; this one records why the desktop plugin path is the right first
+step and why Android must wait for it.

@@ -58,12 +58,27 @@ describe("CreateFlow", () => {
   }
 
   /// BaseSegmentedControl renders sr-only radios (not buttons), keyed by the
-  /// `name` prop; option order is [age, ssh]. Trigger `change` to select.
-  async function selectKind(wrapper: ReturnType<typeof mount>, kind: "age" | "ssh") {
+  /// `name` prop. Trigger `change` to select.
+  async function selectKind(wrapper: ReturnType<typeof mount>, kind: "age" | "pq" | "ssh") {
     const radios = wrapper.findAll('input[name="create-identity-kind"]');
-    await radios[kind === "age" ? 0 : 1]!.trigger("change");
+    const index = { age: 0, pq: 1, ssh: 2 }[kind];
+    await radios[index]!.trigger("change");
     await flushPromises();
   }
+
+  it("creates a hybrid age store with the full recipient, displaying only a preview", async () => {
+    const recipient = `age1pq1${"q".repeat(1950)}`;
+    mockInvoke({ generate_identity: () => recipient });
+    const wrapper = mount(CreateFlow);
+    await selectKind(wrapper, "pq");
+    expect(wrapper.text()).toContain("ML-KEM-768");
+    await clickButton(wrapper, "Generate identity");
+    expect(invoke).toHaveBeenCalledWith("generate_identity", { kind: "pq", passphrase: null });
+    expect(wrapper.text()).not.toContain(recipient);
+    await submit(wrapper);
+    expect(invoke).toHaveBeenCalledWith("create_store", expect.objectContaining({ recipient }));
+    expectNoSecretCrossedIPC();
+  });
 
   // ── age identity path ──────────────────────────────────────────────────
 
@@ -400,6 +415,12 @@ describe("CreateFlow", () => {
     expect(wrapper.find("[role='alert']").text()).toContain("remote unreachable");
     expect(wrapper.find("[role='alert']").text()).toContain("saved locally");
     expect(wrapper.emitted("done")).toBeUndefined();
+
+    // The user can still leave with the local store, without another push.
+    vi.mocked(invoke).mockClear();
+    await clickButton(wrapper, "Cancel");
+    expect(wrapper.emitted("done")).toHaveLength(1);
+    expect(invoke).not.toHaveBeenCalled();
   });
 
   // ── clearing the staged identity ───────────────────────────────────────
@@ -476,53 +497,50 @@ describe("CreateFlow", () => {
 
   // ── retry after a non-fatal push failure ───────────────────────────────
 
-  it("on re-submit after a push failure, retries only the push (no re-bootstrap)", async () => {
-    const seq: string[] = [];
-    let configuredCalls = 0;
-    let pushCalls = 0;
+  it("replaces setup with a push-only retry after the local store is saved", async () => {
+    const push = vi
+      .fn()
+      .mockRejectedValueOnce({ message: "remote unreachable" })
+      .mockRejectedValueOnce({ message: "still offline" })
+      .mockResolvedValue(undefined);
     mockInvoke({
       generate_identity: () => "age1r",
-      is_configured: () => {
-        configuredCalls += 1;
-        // 1st submit: store not yet configured; 2nd: configured (identity saved).
-        return configuredCalls >= 2;
-      },
-      create_store: () => {
-        seq.push("create_store");
-        return undefined;
-      },
-      complete_setup_from_file: () => {
-        seq.push("complete_setup_from_file");
-        return undefined;
-      },
-      push_repo: () => {
-        pushCalls += 1;
-        seq.push("push_repo");
-        // First push fails; the retry succeeds.
-        if (pushCalls === 1) {
-          throw { code: "NETWORK_ERROR", message: "remote unreachable" };
-        }
-        return undefined;
-      },
+      is_configured: () => false,
+      push_repo: push,
     });
 
     const wrapper = mount(CreateFlow);
-    await flushPromises();
     await clickButton(wrapper, "Generate identity");
-    await wrapper.find('input[id="repo-url"]').setValue("https://example.com/r.git");
+    await wrapper.get("#create-passphrase").setValue("seal-secret");
+    await wrapper.get("#create-passphrase-confirm").setValue("seal-secret");
+    await wrapper.get('input[type="checkbox"]').setValue(true);
+    await wrapper.get("#repo-url").setValue("https://example.com/r.git");
+    await wrapper.get("#pat").setValue("my-pat");
     await submit(wrapper);
 
-    // 1st submit: full bootstrap, then a failed push. No done emitted.
-    expect(seq).toEqual(["create_store", "complete_setup_from_file", "push_repo"]);
-    expect(wrapper.find("[role='alert']").text()).toContain("remote unreachable");
+    expect(invoke).toHaveBeenCalledWith("complete_setup_from_file", { passphrase: "seal-secret" });
+    expect(wrapper.get('[role="alert"]').text()).toContain("remote unreachable");
+    expect(wrapper.find("input, textarea").exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("Generate identity");
+    expect(wrapper.get('button[type="submit"]').text()).toBe(
+      wrapper.vm.$t("setup.create.retryPush"),
+    );
+    expect(wrapper.text()).toContain(wrapper.vm.$t("setup.create.retryPushHint"));
+
+    vi.mocked(invoke).mockClear();
+    await submit(wrapper);
+    expect(wrapper.get('[role="alert"]').text()).toContain("still offline");
+    expect(wrapper.find("input, textarea").exists()).toBe(false);
     expect(wrapper.emitted("done")).toBeUndefined();
 
-    // Retry: the store is configured now → must NOT re-bootstrap (create_store
-    // clears config + rm -rf's the repo, and the staged identity is consumed,
-    // so a re-run would strand the store). Only the push is retried.
     await submit(wrapper);
-
-    expect(seq).toEqual(["create_store", "complete_setup_from_file", "push_repo", "push_repo"]);
+    expect(vi.mocked(invoke).mock.calls.map(([cmd]) => cmd)).toEqual([
+      "get_app_config",
+      "push_repo",
+      "get_app_config",
+      "push_repo",
+    ]);
+    expect(push).toHaveBeenLastCalledWith({ repoId: "test-repo" });
     expect(wrapper.emitted("done")).toHaveLength(1);
   });
 

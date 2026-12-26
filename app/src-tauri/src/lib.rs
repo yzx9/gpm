@@ -20,7 +20,7 @@ use crate::app_config::AppConfigStore;
 // Rust↔TS boundary inside `AppConfig`; the codegen emits their TS mirrors (R085).
 pub use crate::app_config::{BackgroundSyncCadence, GateIdle, SecureScreenMode};
 use crate::keystore::KvKeystore;
-use crate::setup::PendingIdentity;
+use crate::setup::IdentitySlot;
 
 mod app_config;
 mod applock;
@@ -91,7 +91,7 @@ pub(crate) struct AppState {
     /// Identity picked via the file picker, awaiting its passphrase before
     /// `complete_setup_from_file` saves it. Held only in memory (`Zeroizing` on
     /// drop); never persisted.
-    pub(crate) pending_identity: Mutex<Option<PendingIdentity>>,
+    pub(crate) pending_identity: IdentitySlot,
     /// Cached effective auto-lock mode (refreshed on unlock + the `set_*`
     /// config commands via `identity::refresh_security_cache`) so the read/write
     /// hot paths branch on a cheap mutex read instead of decrypting `repo.json`
@@ -599,7 +599,7 @@ fn init_state(
         // AppState is non-generic — gpm only ever runs the default Wry runtime.
         app_handle: Some(app.handle().clone()),
         lock_timer: identity::IdleTimer::new(),
-        pending_identity: Mutex::new(None),
+        pending_identity: IdentitySlot::default(),
         // Defaults until the first unlock/set refreshes them from config;
         // pre-setup no op reads them.
         lock_mode: Mutex::new(LockMode::default()),

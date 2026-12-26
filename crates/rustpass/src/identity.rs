@@ -5,7 +5,7 @@
 //! Identity type classification for age identities.
 //!
 //! Provides a single [`classify_identity`] function that detects the type of
-//! an age identity (x25519, SSH ed25519, SSH RSA, or age-encrypted) from its
+//! an age identity (classic or hybrid, SSH ed25519, SSH RSA, or age-encrypted) from its
 //! byte content. This eliminates prefix-check duplication across call sites.
 
 use serde::{Deserialize, Serialize};
@@ -27,8 +27,7 @@ pub enum IdentityType {
     /// Age plugin identity (`AGE-PLUGIN-<NAME>-1...`, e.g. age-plugin-yubikey),
     /// recognized but not yet supported as a decrypt identity (recipients are).
     Plugin,
-    /// Post-quantum MLKEM768-X25519 key (`AGE-SECRET-KEY-PQ-1...`), recognized
-    /// but unsupported.
+    /// Post-quantum MLKEM768-X25519 key (`AGE-SECRET-KEY-PQ-1...`).
     PostQuantum,
     /// Armored OpenPGP/GPG secret key (`-----BEGIN PGP PRIVATE KEY BLOCK-----`),
     /// S2K-passphrase-protected. The GPG crypto backend identity (RFC 0036).
@@ -96,20 +95,20 @@ pub fn normalize_identity_text(text: &str) -> &str {
     trimmed
 }
 
+pub(crate) fn parse_pq_identity(bytes: &[u8]) -> Result<age::pq::Identity, Error> {
+    str::from_utf8(bytes)
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .ok_or_else(|| Error::new(ErrorCode::InvalidIdentity, "Invalid hybrid age key"))
+}
+
 /// Validate that `identity_bytes` contains a recognized private key format.
 ///
-/// Delegates to [`classify_identity`] for the actual prefix detection, keeping
-/// it as the single source of truth. Accepts native x25519, OpenSSH, RSA, PKCS#8
-/// private keys, and armored OpenPGP/GPG secret keys. Rejects age-encrypted blobs
-/// (not a private key), unrecognized formats, post-quantum keys (recognized but
-/// unsupported), and age plugin identities (recognized — recipients are supported
-/// — but decrypting with one is not yet implemented).
+/// Accepts native age, SSH and armored `OpenPGP` private keys.
 ///
 /// # Errors
 ///
-/// Returns `InvalidIdentity` if the format is not recognized.
-/// Returns `PostQuantumNotSupported` for post-quantum (`AGE-SECRET-KEY-PQ-1`)
-/// keys.
+/// Returns `InvalidIdentity` for unknown formats or malformed hybrid keys.
 /// Returns `PluginIdentityNotSupported` for age plugin (`AGE-PLUGIN-<NAME>-1`)
 /// identities.
 pub fn validate_identity_format(identity_bytes: &[u8]) -> Result<(), Error> {
@@ -118,10 +117,7 @@ pub fn validate_identity_format(identity_bytes: &[u8]) -> Result<(), Error> {
             ErrorCode::InvalidIdentity,
             "Identity must be an age secret key (AGE-SECRET-KEY-...) or SSH private key",
         )),
-        IdentityType::PostQuantum => Err(Error::new(
-            ErrorCode::PostQuantumNotSupported,
-            "Post-quantum (ML-KEM-768 / X-Wing) age keys aren't supported yet",
-        )),
+        IdentityType::PostQuantum => parse_pq_identity(identity_bytes).map(drop),
         IdentityType::Plugin => Err(Error::new(
             ErrorCode::PluginIdentityNotSupported,
             "age plugin identities (age-plugin-yubikey, …) aren't supported yet — \
@@ -287,15 +283,11 @@ mod tests {
     }
 
     #[test]
-    fn validate_rejects_post_quantum() {
-        let identity = b"AGE-SECRET-KEY-PQ-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ";
-        let result = validate_identity_format(identity);
-        assert!(result.is_err());
-        assert_eq!(
-            result.unwrap_err().code,
-            "POST_QUANTUM_NOT_SUPPORTED",
-            "PQ identity must be rejected as unsupported, not as invalid format"
-        );
+    fn validate_post_quantum() {
+        let key = crate::crypto::generate_pq_age_identity();
+        assert!(validate_identity_format(key.identity.as_bytes()).is_ok());
+        let err = validate_identity_format(b"AGE-SECRET-KEY-PQ-1INVALID").unwrap_err();
+        assert_eq!(err.code, "INVALID_IDENTITY");
     }
 
     #[test]

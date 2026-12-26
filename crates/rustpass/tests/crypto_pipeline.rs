@@ -12,17 +12,60 @@
     clippy::indexing_slicing
 )]
 
-//! Seam tests for the `CryptoBackend` encrypt/decrypt pipeline — pin the
-//! ensureOurKeyID contract (gopass: the writer's own key is always among the
-//! encryption targets) directly on `AgeBackend`, independent of the `Store`
-//! facade and its identity cache.
+//! Recipient handling in the age encryption pipeline, from `AgeBackend` to `Store::set`.
 
 mod common;
 
-use rustpass::crypto::{AgeBackend, CryptoBackend};
+use rustpass::crypto::{AgeBackend, CryptoBackend, generate_pq_age_identity};
 use rustpass::storage::{GitStorage, RepoFiles};
+use rustpass::{GitAuth, Store};
 
 use common::{TEST_RECIPIENTS_FILE, generate_test_keypair};
+
+#[tokio::test]
+async fn set_never_drops_ssh_or_unrecognized_recipients() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().to_path_buf(), None);
+    let key = generate_pq_age_identity();
+    store
+        .create_store(None, &GitAuth::None, &key.recipient)
+        .await
+        .unwrap();
+    store
+        .save_identity(key.identity.as_str(), None)
+        .await
+        .unwrap();
+    let repo = dir.path().join("repo");
+    let index = repo.join(TEST_RECIPIENTS_FILE);
+    let entry = repo.join("entry.age");
+    let base = format!("# Team\n\n{} # me\n", key.recipient);
+    std::fs::write(&index, &base).unwrap();
+    store.set("entry", b"original").await.unwrap();
+    let original = std::fs::read(&entry).unwrap();
+
+    let data = "AAAAC3NzaC1lZDI1NTE5AAAAIHsKLqeplhpW+uObz5dvMgjz1OxfM/XXUB+VHtZ6isGN";
+    for separator in ["   ", "\t"] {
+        let line = format!("ssh-ed25519{separator}{data}\tAlice Smith");
+        std::fs::write(&index, format!("{base}{line}\n")).unwrap();
+        let recipients = store.list_recipients().await.unwrap();
+        assert_eq!(recipients.len(), 2);
+        assert_eq!(recipients[1].public_key, format!("ssh-ed25519 {data}"));
+        assert_eq!(recipients[1].comment.as_deref(), Some("Alice Smith"));
+        let err = store.set("entry", b"replacement").await.unwrap_err();
+        assert_eq!(err.code, "INVALID_IDENTITY");
+        assert!(err.message.contains("cannot be mixed"));
+        assert_eq!(std::fs::read(&entry).unwrap(), original);
+    }
+
+    for line in ["unknown-recipient", "ssh-ed25519 invalid"] {
+        std::fs::write(&index, format!("{base}{line}\n")).unwrap();
+        assert_eq!(store.list_recipients().await.unwrap().len(), 1);
+        let err = store.set("entry", b"replacement").await.unwrap_err();
+        assert_eq!(err.code, "INVALID_IDENTITY");
+        assert!(!err.message.contains(line));
+        assert_eq!(std::fs::read(&entry).unwrap(), original);
+    }
+}
 
 /// `encrypt` adds the identity's own recipient when the recipients index omits
 /// it (ensureOurKeyID), so the writer can always decrypt what it wrote — even

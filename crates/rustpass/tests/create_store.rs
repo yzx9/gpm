@@ -217,6 +217,68 @@ mod tests {
         assert!(!store.is_repo_ready(), "no repo config should be persisted");
     }
 
+    #[tokio::test]
+    async fn hybrid_store_interoperates_with_age_cli_in_both_directions() {
+        for tool in ["age-keygen", "age"] {
+            let Ok(version) = Command::new(tool).arg("--version").output() else {
+                eprintln!("skipping hybrid interop: {tool} not installed");
+                return;
+            };
+            let version = String::from_utf8_lossy(&version.stdout);
+            let mut parts = version.trim().trim_start_matches('v').split('.');
+            let major = parts.next().and_then(|v| v.parse::<u32>().ok());
+            let minor = parts.next().and_then(|v| v.parse::<u32>().ok());
+            if (major, minor) < (Some(1), Some(3)) {
+                eprintln!("skipping hybrid interop: requires {tool} >= 1.3, found {version}");
+                return;
+            }
+        }
+        let _permit = crypto_permit().await;
+        let dir = tempfile::tempdir().unwrap();
+        let id = dir.path().join("key.txt");
+        let generated = Command::new("age-keygen")
+            .args(["-pq", "-o"])
+            .arg(&id)
+            .output()
+            .unwrap();
+        assert!(generated.status.success());
+        let identity = zeroize::Zeroizing::new(std::fs::read_to_string(&id).unwrap());
+        let recipient = recipient::identity_to_recipient(&identity, None).unwrap();
+        assert!(recipient.starts_with("age1pq1"));
+        let store = Store::new(dir.path().to_path_buf(), None);
+        store
+            .create_store(None, &GitAuth::None, &recipient)
+            .await
+            .unwrap();
+        store
+            .save_identity(&identity, Some("test-pass"))
+            .await
+            .unwrap();
+        assert!(store.is_identity_encrypted().await);
+        store.unlock("test-pass").await.unwrap();
+        store.set("entry", b"from-gpm").await.unwrap();
+        let entry = dir.path().join("repo/entry.age");
+        let decrypted = Command::new("age")
+            .args(["-d", "-i"])
+            .arg(&id)
+            .arg(&entry)
+            .output()
+            .unwrap();
+        assert!(decrypted.status.success());
+        assert_eq!(decrypted.stdout, b"from-gpm");
+
+        let input = dir.path().join("input");
+        std::fs::write(&input, b"from-age").unwrap();
+        let encrypted = Command::new("age")
+            .args(["-a", "-r", &recipient])
+            .arg(input)
+            .output()
+            .unwrap();
+        assert!(encrypted.status.success());
+        std::fs::write(dir.path().join("repo/other.age"), encrypted.stdout).unwrap();
+        assert_eq!(store.get("other").await.unwrap().password(), "from-age");
+    }
+
     /// **Cross-tool interop:** a secret gpm encrypts must decrypt with the bare
     /// `age` CLI (a separate binary, independent of `rustpass::crypto`). Skips
     /// gracefully when `age` isn't on PATH — CI (nix shell) provides it.

@@ -33,10 +33,14 @@ export function classifyIdentity(text: string): IdentityType {
  */
 export function isValidIdentity(text: string): boolean {
   const type = classifyIdentity(text);
-  // Mirrors Rust `validate_identity_format`: accepts native x25519, SSH
+  // Mirrors Rust `validate_identity_format`: accepts native age, SSH
   // (ed25519/RSA, incl. PKCS#8 which classifies as ssh_ed25519), and armored
-  // PGP secret keys. Rejects age-encrypted, plugin, post-quantum, unknown.
+  // PGP secret keys. Rejects age-encrypted, plugin, unknown.
   return (
-    type === "x25519" || type === "ssh_ed25519" || type === "ssh_rsa" || type === "pgp_secret_key"
+    type === "x25519" ||
+    type === "post_quantum" ||
+    type === "ssh_ed25519" ||
+    type === "ssh_rsa" ||
+    type === "pgp_secret_key"
   );
 }

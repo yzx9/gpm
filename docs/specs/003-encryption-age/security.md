@@ -6,9 +6,9 @@ Feature-level threat model for age encryption. Complements docs/SECURITY.md. Liv
 
 ## Assets & trust boundary
 
-The age identity (x25519 private key, or an SSH private key) — whoever holds it decrypts the store.
-The decrypted secret is handled per `001/security.md`. Trust boundaries: the age-plugin subprocess
-(for plugin recipients) and process memory.
+The age identity (classic, hybrid or SSH private key) — whoever holds it decrypts the store. The
+decrypted secret is handled per `001/security.md`. Trust boundaries: the age-plugin subprocess (for
+plugin recipients) and process memory.
 
 ## Identity in memory
 
@@ -25,12 +25,24 @@ no secret reaches the WebView. This is the same trust boundary the `age` CLI and
 assume: the user trusts the binary they installed. A missing binary surfaces as `PluginUnavailable`,
 not a silent write failure. Desktop only — Android can't run such a binary.
 
-## Recognition vs decrypt (PQ / plugin identities)
+## Import and writes
 
-Post-quantum (`age1pq1...`) and plugin (`AGE-PLUGIN-...`) keys are **recognized** and surface a
-clear "not supported yet" status rather than a parse failure, so the user knows the key type instead
-of seeing a generic error. Full PQ decrypt is blocked on upstream rage; plugin-identity decrypt is
-future work. PQ stanza length is strictly validated and PQ/non-PQ recipient mixing is forbidden.
+An encrypted age identity file must contain a single native identity. SSH and OpenPGP use their own
+protection; stripping an age wrapper from one of those keys would lose that protection at save.
+Removing or replacing an identity invalidates any pending verification. A write must account for
+every non-comment recipient line, even if the list view can only display recognized keys.
+
+## Hybrid age keys
+
+Use native [age](https://c2sp.org/age) hybrid recipients (`age1pq1…`) and identities
+(`AGE-SECRET-KEY-PQ-1…`). The library handles ML-KEM-768 + X25519 and validates the stanza. Never
+invoke a plugin for a malformed native PQ key. Encryption requires compatible recipient labels:
+adding a classic recipient would let that key alone recover the same file key, so the whole write
+must fail. Reading a file with a hybrid identity does not certify every recipient was hybrid.
+
+Selecting PQ for a new store does not protect old ciphertext in history, change SSH transport or
+signatures, or enable hardware-plugin identities. A plugin identity remains a recognized but
+unsupported key type.
 
 ## Error sanitization
 
@@ -38,5 +50,4 @@ Errors carry codes/generic descriptions only, never secrets (system-wide rule).
 
 ## Cross-references
 
-- PQ route-A/B decision, IDENTITY|RECIPIENT convention: `prd.md` §5.
 - Hardware-key identity abstraction (shared reshape with 004): `prd.md` §5.

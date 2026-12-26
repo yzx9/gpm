@@ -18,6 +18,7 @@ pub fn cancel_slot() -> rustpass::CancelSlot {
 }
 
 use age::secrecy::ExposeSecret;
+#[allow(deprecated)] // Classic age fixtures.
 use age::x25519::{Identity, Recipient};
 use age::{Encryptor, ssh};
 use git2::build::RepoBuilder;
@@ -66,6 +67,7 @@ pub fn expect_fast_forwarded(outcome: SyncOutcome) -> SyncResult {
 
 /// Generate a random x25519 keypair, returning `(identity_str, recipient_str)`.
 #[allow(dead_code)]
+#[allow(deprecated)] // Classic age fixture.
 pub fn generate_test_keypair() -> (String, String) {
     let sk = Identity::generate();
     let pk = sk.to_public();
@@ -75,31 +77,11 @@ pub fn generate_test_keypair() -> (String, String) {
 }
 
 /// Encrypt `plaintext` to the given recipient string, returning ciphertext bytes.
+#[allow(deprecated)] // Classic age fixture.
 pub fn encrypt_to_recipient(plaintext: &[u8], recipient_str: &str) -> Vec<u8> {
     let recipient = Recipient::from_str(recipient_str).unwrap();
     let encryptor =
         Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient)).unwrap();
-    let mut encrypted = Vec::new();
-    let mut writer = encryptor.wrap_output(&mut encrypted).unwrap();
-    writer.write_all(plaintext).unwrap();
-    writer.finish().unwrap();
-    encrypted
-}
-
-/// Encrypt `plaintext` to multiple recipients (age multi-recipient): the holder
-/// of any one matching identity can decrypt. Used by interop tests that plant a
-/// file both gopass (its own identity) and gpm (its identity) must read.
-#[allow(dead_code)]
-pub fn encrypt_to_recipients(plaintext: &[u8], recipient_strs: &[&str]) -> Vec<u8> {
-    let recipients: Vec<Recipient> = recipient_strs
-        .iter()
-        .map(|s| Recipient::from_str(s).unwrap())
-        .collect();
-    let dyn_refs: Vec<&dyn age::Recipient> = recipients
-        .iter()
-        .map(|r| r as &dyn age::Recipient)
-        .collect();
-    let encryptor = age::Encryptor::with_recipients(dyn_refs.iter().copied()).unwrap();
     let mut encrypted = Vec::new();
     let mut writer = encryptor.wrap_output(&mut encrypted).unwrap();
     writer.write_all(plaintext).unwrap();
@@ -117,6 +99,7 @@ pub fn generate_ssh_test_keypair(passphrase: &str) -> (String, String) {
 
 /// Encrypt `plaintext` to an SSH recipient string (e.g. `ssh-ed25519 AAAA…`).
 #[allow(dead_code)]
+#[allow(deprecated)] // Classic age fixture.
 pub fn encrypt_to_ssh_recipient(plaintext: &[u8], ssh_recipient_str: &str) -> Vec<u8> {
     let recipient: ssh::Recipient = ssh_recipient_str.parse().expect("valid SSH recipient");
     let encryptor =

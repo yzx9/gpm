@@ -35,7 +35,6 @@ use pgp::crypto::ecc_curve::ECCCurve;
 use pgp::crypto::hash::HashAlgorithm;
 use pgp::crypto::sym::SymmetricKeyAlgorithm;
 use pgp::types::{Fingerprint, KeyDetails, KeyId, Password};
-use rand::thread_rng;
 use smallvec::smallvec;
 
 use crate::error::{Error, ErrorCode};
@@ -373,7 +372,7 @@ pub(crate) fn generate_keypair(
     user_id: &str,
     passphrase: Option<&str>,
 ) -> Result<(SignedSecretKey, SignedPublicKey), Error> {
-    let mut rng = thread_rng();
+    let mut rng = rand::rng();
     let subkey = SubkeyParamsBuilder::default()
         .key_type(KeyType::ECDH(ECCCurve::Curve25519Legacy))
         .can_encrypt(EncryptionCaps::All)
@@ -445,7 +444,7 @@ pub(crate) fn encrypt_to_recipients(
             "encrypt_to_recipients requires at least one recipient public key",
         ));
     }
-    let mut rng = thread_rng();
+    let mut rng = rand::rng();
     let mut builder = MessageBuilder::from_bytes("", plaintext.to_vec())
         .seipd_v1(&mut rng, SymmetricKeyAlgorithm::AES256);
     for r in recipients {
@@ -490,7 +489,7 @@ pub(crate) fn encrypt_to_selected_subkeys(
             "encrypt_to_selected_subkeys requires at least one recipient public key",
         ));
     }
-    let mut rng = thread_rng();
+    let mut rng = rand::rng();
     let mut builder = MessageBuilder::from_bytes("", plaintext.to_vec())
         .seipd_v1(&mut rng, SymmetricKeyAlgorithm::AES256);
     for r in recipients {
@@ -840,6 +839,80 @@ mod tests {
         // checking the fixture instead — it carries "gpm test <test@gpm.local>".)
         let fixture = parse_armored_secret_key(FIXTURE_SECRET).expect("parse fixture");
         assert!(primary_user_id(&fixture).is_some(), "fixture key has a uid");
+    }
+
+    fn hybrid_key(encryption_subkeys: impl IntoIterator<Item = KeyType>) -> SignedSecretKey {
+        use pgp::types::KeyVersion;
+
+        let mut params = SecretKeyParamsBuilder::default();
+        params
+            .version(KeyVersion::V6)
+            .key_type(KeyType::MlDsa65Ed25519)
+            .can_sign(true)
+            .primary_user_id(SPIKE_UID.into());
+        for key_type in encryption_subkeys {
+            let subkey = SubkeyParamsBuilder::default()
+                .version(KeyVersion::V6)
+                .key_type(key_type)
+                .can_encrypt(EncryptionCaps::All)
+                .build()
+                .unwrap();
+            params.subkey(subkey);
+        }
+        params.build().unwrap().generate(&mut rand::rng()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn pinned_hybrid_subkey_cannot_fall_back_to_classic() {
+        use crate::crypto::{CryptoBackend, GPG_PUBLIC_KEYS_DIR, GPG_RECIPIENTS_FILE, GpgBackend};
+        use crate::storage::{GitStorage, RepoFiles};
+
+        let sk = hybrid_key([KeyType::X25519, KeyType::MlKem768X25519]);
+        let pk = sk.to_public_key();
+        let hybrid = pk.public_subkeys.get(1).unwrap();
+        let token = format!("{}!", fingerprint_hex(&hybrid.fingerprint()));
+        let identity = zeroize::Zeroizing::new(armor_secret_key(&sk).unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let keys = dir.path().join(GPG_PUBLIC_KEYS_DIR);
+        std::fs::create_dir(&keys).unwrap();
+        std::fs::write(keys.join(&token), armor_public_key(&pk).unwrap()).unwrap();
+        let storage = GitStorage::new(dir.path());
+        let view = RepoFiles::new(&storage);
+        for line in [format!("# team\r{token} # hybrid only"), token] {
+            std::fs::write(dir.path().join(GPG_RECIPIENTS_FILE), line).unwrap();
+            let err = GpgBackend
+                .encrypt(b"secret", identity.as_bytes(), &view)
+                .await
+                .expect_err("a subkey pin must not fall back to the default selector");
+            assert_eq!(err.code, "INVALID_IDENTITY");
+            assert!(err.message.contains("pinned"));
+        }
+    }
+
+    #[test]
+    fn hybrid_openpgp_recipient_round_trip() {
+        use crate::crypto::{CryptoBackend, GpgBackend};
+
+        let mut sk = hybrid_key([KeyType::MlKem768X25519]);
+        let pk = parse_armored_public_key(&armor_public_key(&sk.to_public_key()).unwrap()).unwrap();
+        let password = Password::from("test-pass");
+        sk.primary_key
+            .set_password(&mut rand::rng(), &password)
+            .unwrap();
+        for sub in &mut sk.secret_subkeys {
+            sub.key.set_password(&mut rand::rng(), &password).unwrap();
+        }
+        let armor = zeroize::Zeroizing::new(armor_secret_key(&sk).unwrap());
+        let token = GpgBackend.identity_recipient(&armor, None).unwrap();
+        assert_eq!(token, format!("0x{}", &primary_fingerprint(&pk)[..16]));
+        let mut key = parse_armored_secret_key(armor.as_bytes()).unwrap();
+        assert!(secret_key_is_encrypted(&key));
+        strip_passphrase(&mut key, "test-pass").unwrap();
+        let encrypted = encrypt_to_selected_subkeys(b"secret", &[&pk]).unwrap();
+        assert_eq!(
+            decrypt_with_unlocked_key(&encrypted, &key).unwrap(),
+            b"secret"
+        );
     }
 
     #[test]

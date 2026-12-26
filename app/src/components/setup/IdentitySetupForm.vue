@@ -24,6 +24,7 @@ import BaseTextarea from "@/components/base/BaseTextarea.vue";
 import PassphraseField from "@/components/PassphraseField.vue";
 import PassphraseUnrecoverableAck from "@/components/PassphraseUnrecoverableAck.vue";
 import { usePlatform, useWipeOnLeave } from "@/composables";
+import { classifyIdentity } from "@/utils/identity";
 import { ArrowLeft, Check, FileText, KeyRound, TriangleAlert } from "@lucide/vue";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -70,33 +71,37 @@ const picking = ref(false);
 const verifying = ref(false);
 const deriving = ref(false);
 const error = ref("");
-// Confirm-field controller for the x25519 seal passphrase (validate/reset).
+// Confirm-field controller for the age seal passphrase (validate/reset).
 const pf = ref<InstanceType<typeof PassphraseField> | null>(null);
-// Forced "this x25519 seal passphrase cannot be recovered" ack. SSH keys
+// Forced "this age seal passphrase cannot be recovered" ack. SSH keys
 // and the file/verify paths are out of scope. Reset whenever the passphrase OR
 // the pasted identity changes (watches below) so a stale ack can't carry
 // across contexts or be reused for a different committed value.
-const ackX25519 = ref(false);
-// Required only on the paste+x25519 seal path, and only once a passphrase is
+const ackAge = ref(false);
+const isNativeAge = computed(
+  () => identityType.value === "x25519" || identityType.value === "post_quantum",
+);
+// Required only on the paste+age seal path, and only once a passphrase is
 // actually typed (empty optional = plaintext = no lockout risk).
 const ackRequired = computed(
   () =>
-    identitySource.value === "paste" &&
-    identityType.value === "x25519" &&
-    !!passphrase.value &&
-    !ackX25519.value,
+    identitySource.value === "paste" && isNativeAge.value && !!passphrase.value && !ackAge.value,
 );
 // Ack is value-bound: any edit to the passphrase invalidates it.
 watch(
   () => passphrase.value,
   () => {
-    ackX25519.value = false;
+    ackAge.value = false;
   },
 );
 
-// Race guard: a monotonic token so a stale validate_identity response (from an
-// earlier paste) cannot overwrite a newer edit's derived recipient.
-const deriveSeq = ref(0);
+let identityRevision = 0;
+
+function invalidateChecks() {
+  identityRevision++;
+  deriving.value = false;
+  verifying.value = false;
+}
 
 const hasSshRecipients = computed(() =>
   recipients.value.some((r) => r.key_type === "ssh_ed25519" || r.key_type === "ssh_rsa"),
@@ -187,6 +192,11 @@ async function fetchRecipients() {
   }
 }
 
+// age-keygen files include creation and public-key comments above the key.
+function pastedKey(text: string): string {
+  return text.trim().replace(/^(?:#[^\n]*\n\s*)+(?=AGE-SECRET-KEY-)/, "");
+}
+
 function validateStep2(): string | null {
   if (identitySource.value === "file") {
     if (!pickedFile.value) return t("setup.identity.validation.errNoFile");
@@ -202,7 +212,7 @@ function validateStep2(): string | null {
     if (!pickedFile.value.recipient) return t("setup.identity.validation.errUnlockFileFirst");
   } else {
     if (!identity.value.trim()) return t("setup.identity.validation.errIdentityRequired");
-    const trimmed = identity.value.trim();
+    const trimmed = pastedKey(identity.value);
     const isAgeKey = trimmed.startsWith("AGE-SECRET-KEY-");
     const isSshKey =
       trimmed.startsWith("-----BEGIN OPENSSH PRIVATE KEY-----") ||
@@ -213,7 +223,7 @@ function validateStep2(): string | null {
       return t("setup.identity.validation.errSshPassRequired");
     if (isSshIdentity.value && isIdentityEncrypted.value && !derivedRecipient.value)
       return t("setup.identity.validation.errVerifyFirst");
-    // x25519 seal passphrase confirmation (pf is null on SSH/file paths —
+    // age seal passphrase confirmation (pf is null on SSH/file paths —
     // those enter an existing passphrase, not a new one to confirm).
     const passphraseError = pf.value?.validate() ?? null;
     if (passphraseError) return passphraseError;
@@ -241,7 +251,7 @@ async function onCompleteSetup() {
     if (identitySource.value === "file") {
       await completeSetupFromFile(passphrase.value || null);
     } else {
-      await completeSetup(identity.value, passphrase.value || null);
+      await completeSetup(pastedKey(identity.value), passphrase.value || null);
     }
     emit("done");
   } catch (e) {
@@ -257,6 +267,7 @@ async function onPickFile() {
   error.value = "";
   try {
     const info = await pickIdentityFile();
+    invalidateChecks();
     pickedFile.value = info;
     identityType.value = info.key_type;
     isIdentityEncrypted.value = info.encrypted;
@@ -278,17 +289,22 @@ async function onPickFile() {
 }
 
 async function onVerify() {
-  if (!passphrase.value) return;
+  if (!passphrase.value || verifying.value) return;
+  const revision = identityRevision;
   verifying.value = true;
   error.value = "";
   try {
     const res = await verifyPickedIdentity(passphrase.value);
-    if (pickedFile.value) pickedFile.value.recipient = res.recipient;
+    if (revision !== identityRevision || !pickedFile.value) return;
+    pickedFile.value.recipient = res.recipient;
+    pickedFile.value.key_type = res.key_type;
+    identityType.value = res.key_type;
     derivedRecipient.value = res.recipient;
     // GPG: the S2K passphrase validated — the key is usable. (The recipient was
     // already known from public-packet data; this marks the verify gate passed.)
     if (gpgPicked.value) gpgVerified.value = true;
   } catch (e) {
+    if (revision !== identityRevision) return;
     const appError = e as AppError;
     // The backend abandoned the file on failure — drop it and return to paste.
     error.value =
@@ -297,18 +313,21 @@ async function onVerify() {
         : appError?.message || t("setup.identity.err.errVerifyFailed");
     onUsePaste();
   } finally {
-    verifying.value = false;
+    if (revision === identityRevision) verifying.value = false;
   }
 }
 
 async function onVerifyPaste() {
-  if (!passphrase.value || !identity.value.trim()) return;
+  if (!passphrase.value || !identity.value.trim() || verifying.value) return;
+  const revision = identityRevision;
   verifying.value = true;
   error.value = "";
   try {
     const res = await verifyPastedIdentity(identity.value.trim(), passphrase.value);
+    if (revision !== identityRevision) return;
     derivedRecipient.value = res.recipient;
   } catch (e) {
+    if (revision !== identityRevision) return;
     const appError = e as AppError;
     error.value =
       appError?.code === "WRONG_PASSPHRASE"
@@ -316,11 +335,12 @@ async function onVerifyPaste() {
         : appError?.message || t("setup.identity.err.errVerifyFailed");
     derivedRecipient.value = null;
   } finally {
-    verifying.value = false;
+    if (revision === identityRevision) verifying.value = false;
   }
 }
 
 function onUsePaste() {
+  invalidateChecks();
   identitySource.value = "paste";
   pickedFile.value = null;
   identityType.value = "";
@@ -334,7 +354,8 @@ function onUsePaste() {
 }
 
 function clearPendingFile() {
-  if (identitySource.value === "file") {
+  invalidateChecks();
+  if (identitySource.value === "file" || picking.value) {
     clearPendingIdentity().catch(() => {});
   }
 }
@@ -352,23 +373,23 @@ function goBack() {
 /** Backend derivation for a pasted identity, with a race guard. Sets
  *  `derivedRecipient` (null for encrypted SSH awaiting Verify). */
 async function deriveRecipient(identityText: string) {
-  const seq = ++deriveSeq.value;
+  const seq = identityRevision;
   deriving.value = true;
   try {
     const info = await validateIdentity(identityText);
-    if (seq !== deriveSeq.value) return; // stale — a newer edit superseded us
+    if (seq !== identityRevision) return; // stale — a newer edit superseded us
     identityType.value = info.key_type;
     isIdentityEncrypted.value = info.encrypted;
     derivedRecipient.value = info.recipient;
     malformedIdentity.value = false;
   } catch {
-    if (seq !== deriveSeq.value) return;
+    if (seq !== identityRevision) return;
     identityType.value = "";
     isIdentityEncrypted.value = false;
     derivedRecipient.value = null;
     malformedIdentity.value = true;
   } finally {
-    if (seq === deriveSeq.value) deriving.value = false;
+    if (seq === identityRevision) deriving.value = false;
   }
 }
 
@@ -377,50 +398,35 @@ async function deriveRecipient(identityText: string) {
 // match can never survive an edit.
 watch(identity, (val) => {
   if (identitySource.value === "file") return;
+  invalidateChecks();
   // Clear stale state first, every time. Clears `error` too so a stale verify
   // error ("Wrong passphrase") doesn't linger after the user edits the identity.
   derivedRecipient.value = null;
-  deriving.value = false;
+  identityType.value = "";
+  isIdentityEncrypted.value = false;
   malformedIdentity.value = false;
   error.value = "";
   // A different identity is a different ack context — force a re-ack.
-  ackX25519.value = false;
+  ackAge.value = false;
 
-  const trimmed = val.trim();
-  if (!trimmed) {
-    identityType.value = "";
-    isIdentityEncrypted.value = false;
-    return;
-  }
-  if (trimmed.startsWith("AGE-SECRET-KEY-PQ-1")) {
-    identityType.value = "post_quantum";
-    isIdentityEncrypted.value = false;
-    return;
-  }
+  const trimmed = pastedKey(val);
+  if (!trimmed) return;
   if (trimmed.startsWith("AGE-PLUGIN-")) {
     identityType.value = "plugin";
-    isIdentityEncrypted.value = false;
     return;
   }
   if (trimmed.startsWith("AGE-SECRET-KEY-")) {
-    identityType.value = "x25519";
-    isIdentityEncrypted.value = false;
-    // Completeness gate: a full key line (prefix + ≥1 non-space). Do NOT
-    // hardcode the bech32 length — let the backend parse decide validity.
-    if (/^AGE-SECRET-KEY-1\S/m.test(trimmed)) void deriveRecipient(trimmed);
+    identityType.value = classifyIdentity(trimmed);
+    // Don't hardcode the bech32 length; the backend decides validity.
+    if (/^AGE-SECRET-KEY-(?:PQ-)?1\S/m.test(trimmed)) void deriveRecipient(trimmed);
     return;
   }
   const isSsh =
     trimmed.startsWith("-----BEGIN OPENSSH PRIVATE KEY-----") ||
     trimmed.startsWith("-----BEGIN RSA PRIVATE KEY-----");
-  if (isSsh) {
-    // Type + encryption need a backend parse; gate on the END marker so we
-    // don't fire mid-paste.
-    if (/-----END (OPENSSH|RSA) PRIVATE KEY-----/.test(trimmed)) void deriveRecipient(trimmed);
-    return;
+  if (isSsh && /-----END (OPENSSH|RSA) PRIVATE KEY-----/.test(trimmed)) {
+    void deriveRecipient(trimmed);
   }
-  identityType.value = "";
-  isIdentityEncrypted.value = false;
 });
 
 // Scroll the matched recipient into view (long team lists).
@@ -632,7 +638,12 @@ onUnmounted(clearPendingFile);
           <span class="min-w-0 truncate">
             <BaseIcon :icon="FileText" :size="14" class="inline-block align-middle shrink-0" />
             {{ pickedFile.filename || t("setup.identity.fileTypeFallback") }} ·
-            {{ pickedFile.key_type
+            {{
+              pickedFile.key_type === "age_encrypted"
+                ? "age"
+                : pickedFile.key_type === "post_quantum"
+                  ? t("setup.create.tabPq")
+                  : pickedFile.key_type
             }}<span v-if="pickedFile.encrypted">{{ t("setup.identity.fileEncrypted") }}</span>
           </span>
           <BaseButton variant="link" size="xs" tone="danger" class="shrink-0" @click="onUsePaste">
@@ -680,11 +691,7 @@ onUnmounted(clearPendingFile);
     </div>
 
     <!-- Inline unsupported / malformed alerts for the pasted key. -->
-    <BaseAlert v-if="identityType === 'post_quantum'" variant="warning">
-      <BaseIcon :icon="TriangleAlert" :size="14" class="inline-block align-middle" />
-      {{ t("setup.identity.unsupportedPq") }}
-    </BaseAlert>
-    <BaseAlert v-else-if="identityType === 'plugin'" variant="warning">
+    <BaseAlert v-if="identityType === 'plugin'" variant="warning">
       <BaseIcon :icon="TriangleAlert" :size="14" class="inline-block align-middle" />
       {{ t("setup.identity.unsupportedPlugin") }}
     </BaseAlert>
@@ -725,9 +732,9 @@ onUnmounted(clearPendingFile);
       <small class="text-xs text-muted">{{ t("setup.identity.sshVerifyHint") }}</small>
     </div>
 
-    <!-- Optional seal encryption (paste path; x25519 keys only) -->
+    <!-- Optional seal encryption (paste path; native age keys only) -->
     <PassphraseField
-      v-else-if="identitySource === 'paste' && identityType === 'x25519'"
+      v-else-if="identitySource === 'paste' && isNativeAge"
       ref="pf"
       id="identity-passphrase"
       v-model="passphrase"
@@ -745,13 +752,13 @@ onUnmounted(clearPendingFile);
       </template>
     </PassphraseField>
 
-    <!-- x25519 seal: forced unrecoverable ack (only once a passphrase is
+    <!-- age seal: forced unrecoverable ack (only once a passphrase is
          typed; empty = plaintext = no lockout risk). The SSH-key passphrase
          field above decrypts an existing key rather than setting a new seal
          passphrase, so it gets no ack. -->
     <PassphraseUnrecoverableAck
-      v-if="identitySource === 'paste' && identityType === 'x25519' && passphrase"
-      v-model="ackX25519"
+      v-if="identitySource === 'paste' && isNativeAge && passphrase"
+      v-model="ackAge"
     />
 
     <BaseAlert variant="info" class="text-center">

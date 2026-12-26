@@ -51,8 +51,6 @@ pub enum ErrorCode {
     IdentityNotEncrypted,
     /// Operation was cancelled (e.g. Android lifecycle event).
     Cancelled,
-    /// Post-quantum (X-Wing) age key recognized but decryption not yet supported.
-    PostQuantumNotSupported,
     /// An age plugin binary (`age-plugin-<name>`, e.g. `age-plugin-yubikey`) was
     /// required but not found in `PATH`. Plugin encrypt/decrypt only works where
     /// the binary is installed (desktop); Android cannot run it.
@@ -135,7 +133,6 @@ impl Error {
                 ErrorCode::WrongPassphrase => "WRONG_PASSPHRASE",
                 ErrorCode::IdentityNotEncrypted => "IDENTITY_NOT_ENCRYPTED",
                 ErrorCode::Cancelled => "CANCELLED",
-                ErrorCode::PostQuantumNotSupported => "POST_QUANTUM_NOT_SUPPORTED",
                 ErrorCode::SealTampered => "SEAL_TAMPERED",
                 ErrorCode::SealKeyUnavailable => "SEAL_KEY_UNAVAILABLE",
                 ErrorCode::PluginUnavailable => "PLUGIN_UNAVAILABLE",
@@ -238,7 +235,6 @@ mod tests {
             ErrorCode::WrongPassphrase => "WRONG_PASSPHRASE",
             ErrorCode::IdentityNotEncrypted => "IDENTITY_NOT_ENCRYPTED",
             ErrorCode::Cancelled => "CANCELLED",
-            ErrorCode::PostQuantumNotSupported => "POST_QUANTUM_NOT_SUPPORTED",
             ErrorCode::SealTampered => "SEAL_TAMPERED",
             ErrorCode::SealKeyUnavailable => "SEAL_KEY_UNAVAILABLE",
             ErrorCode::PluginUnavailable => "PLUGIN_UNAVAILABLE",
@@ -276,7 +272,6 @@ mod tests {
             ErrorCode::WrongPassphrase,
             ErrorCode::IdentityNotEncrypted,
             ErrorCode::Cancelled,
-            ErrorCode::PostQuantumNotSupported,
             ErrorCode::SealTampered,
             ErrorCode::SealKeyUnavailable,
             ErrorCode::PluginUnavailable,
@@ -322,7 +317,6 @@ mod tests {
             ErrorCode::WrongPassphrase,
             ErrorCode::IdentityNotEncrypted,
             ErrorCode::Cancelled,
-            ErrorCode::PostQuantumNotSupported,
             ErrorCode::SealTampered,
             ErrorCode::SealKeyUnavailable,
             ErrorCode::PluginUnavailable,

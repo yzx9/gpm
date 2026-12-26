@@ -17,7 +17,7 @@ import { invoke } from "@tauri-apps/api/core";
  */
 
 /** Kind of identity to mint for the create flow (mirrors Rust `CreateIdentityKind`). */
-export type CreateIdentityKind = "age" | "ssh";
+export type CreateIdentityKind = "age" | "pq" | "ssh";
 
 /** A crypto/identity key type (mirrors Rust `KeyType`, including `"gpg"`). */
 export type KeyType = "x25519" | "ssh_ed25519" | "ssh_rsa" | "plugin" | "post_quantum" | "gpg";
@@ -39,7 +39,7 @@ export interface IdentityInfoResult {
 
 /** Identity metadata from `pick_identity_file` — bytes stay backend-side. */
 export interface PickedIdentityResult {
-  key_type: KeyType;
+  key_type: KeyType | "age_encrypted";
   encrypted: boolean;
   /** Best-effort display name from the picker (null if unknown). */
   filename: string | null;
@@ -61,6 +61,7 @@ export interface PickedIdentityResult {
 /** Result of `verify_picked_identity` — the public key once unlocked. */
 export interface VerifiedIdentityResult {
   recipient: string;
+  key_type: KeyType;
 }
 
 /** Whether a store is already configured (gates re-bootstrap on create retry). */

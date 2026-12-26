@@ -17,6 +17,32 @@ mod common;
 use common::*;
 use rustpass::{GitAuth, store::Store};
 
+#[tokio::test]
+async fn configure_seals_native_age_keys_with_the_supplied_passphrase() {
+    let _crypto = crypto_permit().await;
+    for key in [
+        rustpass::crypto::generate_age_identity(),
+        rustpass::crypto::generate_pq_age_identity(),
+    ] {
+        let (bare, _clone) = create_test_git_repo(vec![], &key.recipient);
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().to_path_buf(), None);
+        store
+            .configure(
+                bare.path().to_str().unwrap(),
+                &GitAuth::None,
+                &key.identity,
+                Some("test-pass"),
+            )
+            .await
+            .unwrap();
+        assert!(store.is_identity_encrypted().await);
+        assert!(!store.is_unlocked());
+        store.unlock("test-pass").await.unwrap();
+        assert!(store.is_unlocked());
+    }
+}
+
 /// Configure with encrypted identity → unlock → get → lock.
 #[tokio::test]
 async fn encrypted_identity_full_lifecycle() {

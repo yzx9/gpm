@@ -175,7 +175,7 @@ impl Store {
         Ok(())
     }
 
-    /// Derive the gopass seed material — the recipient token (`0x` + last 16 hex
+    /// Derive the gopass seed material — the recipient token (`0x` + 16 hex characters
     /// of the primary fingerprint, gopass's `Key.ID()`) and the armored public
     /// key — from an imported GPG secret key. Both are PUBLIC-packet data, so no
     /// passphrase is needed (S2K only guards secret-key material). rpgp parses
@@ -433,7 +433,13 @@ impl Store {
             fs::remove_dir_all(&repo_dir).await?;
         }
 
-        self.config.save_identity(identity_bytes, None).await?;
+        let seal = match identity::classify_identity(identity_bytes) {
+            identity::IdentityType::X25519 | identity::IdentityType::PostQuantum => {
+                identity_passphrase
+            }
+            _ => None,
+        };
+        self.config.save_identity(identity_bytes, seal).await?;
 
         self.resolve_and_set(Some("git"), &repo_dir.to_string_lossy())?;
         self.storage()?
@@ -470,13 +476,14 @@ impl Store {
         // malformed armor surfaces as `InvalidIdentity` (the contract the docstring
         // promises + the UI's "invalid identity" branch keys on), not a silent
         // `StoreError` from the `JoinError`.
-        let identity_bytes = identity.as_bytes().to_vec();
-        let (user_id, fingerprint) = tokio::task::spawn_blocking(move || {
+        let identity_bytes = Zeroizing::new(identity.as_bytes().to_vec());
+        let (user_id, fingerprint, encrypted) = tokio::task::spawn_blocking(move || {
             let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let sk = crate::crypto::openpgp::parse_armored_secret_key(&identity_bytes)?;
                 let fp = crate::crypto::openpgp::primary_fingerprint(&sk.to_public_key());
                 let uid = crate::crypto::openpgp::primary_user_id(&sk);
-                Ok::<_, Error>((uid, fp))
+                let encrypted = crate::crypto::openpgp::secret_key_is_encrypted(&sk);
+                Ok::<_, Error>((uid, fp, encrypted))
             }));
             match parsed {
                 Ok(Ok(vals)) => Ok(vals),
@@ -501,6 +508,7 @@ impl Store {
         };
 
         Ok(GpgIdentityPreview {
+            encrypted,
             user_id,
             fingerprint,
             recipient,
@@ -514,11 +522,13 @@ impl Store {
 /// (uid + fingerprint + membership) before asking for its S2K passphrase.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct GpgIdentityPreview {
+    /// Whether the secret key requires a passphrase to unlock.
+    pub encrypted: bool,
     /// The key's primary user id (e.g. `Jordan <jordan@example.com>`), if any.
     pub user_id: Option<String>,
     /// The key's full primary fingerprint.
     pub fingerprint: String,
-    /// The gopass recipient id (`0x` + last 16 hex of the fingerprint).
+    /// The gopass recipient id (`0x` + 16 hex characters of the fingerprint).
     pub recipient: String,
     /// `Some(true)`/`Some(false)` if membership against the cloned store's
     /// recipients was definitively determined; `None` if there is no store or no
@@ -532,12 +542,13 @@ mod tests {
 
     /// `gpg_identity_preview` parses a generated GPG key's public metadata:
     /// primary user id, the full fingerprint, and the gopass recipient id
-    /// (`0x` + last 16 hex of the fingerprint). With no store configured, the
+    /// (`0x` + 16 hex characters of the fingerprint). With no store configured, the
     /// membership probe is `None` (nothing to match against).
     #[tokio::test]
     async fn gpg_identity_preview_parses_public_metadata() {
         let uid = "preview user <preview@gpm.local>";
-        let (sk, _pk) = crate::crypto::openpgp::generate_keypair(uid, None).expect("keygen");
+        let (sk, _pk) =
+            crate::crypto::openpgp::generate_keypair(uid, Some("test-pass")).expect("keygen");
         let armor = crate::crypto::openpgp::armor_secret_key(&sk).expect("armor");
         // No repo configured — preview still parses; is_recipient is None.
         let config_dir = tempfile::tempdir().unwrap();
@@ -546,6 +557,7 @@ mod tests {
             .gpg_identity_preview(&armor)
             .await
             .expect("parse a generated GPG key");
+        assert!(preview.encrypted);
         assert_eq!(preview.user_id.as_deref(), Some(uid));
         assert!(
             !preview.fingerprint.is_empty(),
@@ -565,6 +577,24 @@ mod tests {
             preview.is_recipient, None,
             "no store → membership undetermined"
         );
+    }
+
+    #[tokio::test]
+    async fn unprotected_gpg_key_needs_no_unlock_for_read_or_write() {
+        let (sk, _) = crate::crypto::openpgp::generate_keypair("test", None).unwrap();
+        let armor = Zeroizing::new(crate::crypto::openpgp::armor_secret_key(&sk).unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().to_path_buf(), None);
+        assert!(!store.gpg_identity_preview(&armor).await.unwrap().encrypted);
+        store
+            .create_gpg_store(None, &GitAuth::None, &armor)
+            .await
+            .unwrap();
+        store.save_identity(&armor, None).await.unwrap();
+        assert!(!store.is_identity_encrypted().await);
+        store.set("entry", b"sample").await.unwrap();
+        store.lock();
+        assert_eq!(store.get("entry").await.unwrap().password(), "sample");
     }
 
     /// The parse-isolation contract on `gpg_identity_preview`: malformed armor (a

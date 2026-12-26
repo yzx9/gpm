@@ -27,7 +27,7 @@ use zeroize::Zeroizing;
 
 use crate::error::{Error, ErrorCode};
 use crate::identity::{IdentityType, classify_identity};
-use crate::recipient::{Recipient, parse_recipients};
+use crate::recipient::{Recipient, parse_recipients, recipient_lines};
 use crate::storage::{FilePresence, RepoFileView};
 
 /// The age encryption backend (a `CryptoBackend` implementation).
@@ -64,7 +64,7 @@ pub use gpg::GpgBackend;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BackendKind {
-    /// The age (X25519 / SSH) crypto backend.
+    /// The age (hybrid / X25519 / SSH) crypto backend.
     Age,
     /// The GPG/OpenPGP crypto backend.
     Gpg,
@@ -197,7 +197,7 @@ pub trait CryptoBackend: Send + Sync {
     /// `passphrase`. Classifies `at_rest` and returns what the encrypt/decrypt
     /// primitives consume: an age-encrypted identity is scrypt-decrypted, an
     /// encrypted SSH key is decrypted to an unencrypted PEM, and anything else
-    /// (plaintext x25519, unencrypted SSH) is returned as-is. The caller decides
+    /// (plaintext native age, unencrypted SSH) is returned as-is. The caller decides
     /// whether to cache the result — the backend holds no identity state.
     ///
     /// # Errors
@@ -246,7 +246,7 @@ pub trait CryptoBackend: Send + Sync {
     ) -> Result<Vec<u8>, Error>;
 
     /// Decrypt `ciphertext` with `identity` (the operational, unlocked identity
-    /// bytes — native x25519, an unencrypted SSH PEM, or a plaintext key). No
+    /// bytes — native age, an unencrypted SSH PEM, or a plaintext key). No
     /// passphrase: the caller unlocks encrypted identities ahead of time.
     ///
     /// # Errors
@@ -278,8 +278,7 @@ pub trait CryptoBackend: Send + Sync {
     ///
     /// `InvalidIdentity` for an unparseable / unsupported identity,
     /// `IdentityEncrypted` for an encrypted SSH key with no passphrase,
-    /// `PostQuantumNotSupported` / `PluginIdentityNotSupported` for the
-    /// recognized-but-unsupported variants.
+    /// `PluginIdentityNotSupported` for an age plugin identity.
     fn identity_recipient(&self, identity: &str, passphrase: Option<&str>)
     -> Result<String, Error>;
 
@@ -327,6 +326,23 @@ pub trait CryptoBackend: Send + Sync {
 /// `spawn_blocking` inside the impl, so callers see a plain `Result`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct AgeBackend;
+
+impl AgeBackend {
+    async fn read_recipient_index(&self, view: &dyn RepoFileView) -> Result<String, Error> {
+        let filename = self.profile().recipients_filename;
+        // Only a genuinely absent index (an uninitialized store) means no recipients.
+        if let FilePresence::Present = view.file_liveness(filename).await? {
+            String::from_utf8(view.read(filename).await?).map_err(|e| {
+                Error::new(
+                    ErrorCode::StoreError,
+                    format!("recipients index is not valid UTF-8: {e}"),
+                )
+            })
+        } else {
+            Ok(String::new())
+        }
+    }
+}
 
 #[async_trait]
 impl CryptoBackend for AgeBackend {
@@ -381,26 +397,7 @@ impl CryptoBackend for AgeBackend {
     }
 
     async fn list_recipients(&self, view: &dyn RepoFileView) -> Result<Vec<Recipient>, Error> {
-        let recipients_filename = self.profile().recipients_filename;
-        // Absent index → empty (uninitialized store); every other guard failure
-        // (tampered index, missing checkout, I/O error) surfaces as a hard error.
-        // The guard runs behind the backend, so the root it lstat's matches the
-        // root the actual read uses (no per-op `local_path` vs owned-root gap).
-        if let FilePresence::Present = view.file_liveness(recipients_filename).await? {
-            let bytes = view.read(recipients_filename).await?;
-            // Propagate a non-UTF-8 index as a hard error: parsing `""` → empty
-            // set would `ensureOurKeyID` to only our key and silently drop every
-            // other recipient on the next encrypt.
-            let content = str::from_utf8(&bytes).map_err(|e| {
-                Error::new(
-                    ErrorCode::StoreError,
-                    format!("recipients index is not valid UTF-8: {e}"),
-                )
-            })?;
-            Ok(parse_recipients(content))
-        } else {
-            Ok(Vec::new())
-        }
+        Ok(parse_recipients(&self.read_recipient_index(view).await?))
     }
 
     async fn encrypt(
@@ -410,12 +407,10 @@ impl CryptoBackend for AgeBackend {
         view: &dyn RepoFileView,
     ) -> Result<Vec<u8>, Error> {
         // Recipients: everyone in the index, plus our own key (ensureOurKeyID).
-        let mut recipients: Vec<String> = self
-            .list_recipients(view)
-            .await?
-            .into_iter()
-            .map(|r| r.public_key)
-            .collect();
+        let index = self.read_recipient_index(view).await?;
+        let mut recipients = recipient_lines(&index)
+            .map(|line| line.map(|r| r.public_key))
+            .collect::<Result<Vec<_>, _>>()?;
         let identity_str = str::from_utf8(identity)
             .map_err(|_| Error::new(ErrorCode::InvalidIdentity, "Identity is not valid UTF-8"))?;
         let our_recipient = self.identity_recipient(identity_str, None)?;

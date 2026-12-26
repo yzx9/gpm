@@ -44,7 +44,7 @@ async fn state_over(dir: &Path, cfg: AppConfig) -> AppState {
         app_config: Arc::new(app_config),
         app_handle: None,
         lock_timer: crate::identity::IdleTimer::new(),
-        pending_identity: Mutex::new(None),
+        pending_identity: crate::setup::IdentitySlot::default(),
         lock_mode: Mutex::new(LockMode::default()),
         clipboard_clear_secs: Mutex::new(rustpass::config::DEFAULT_CLIPBOARD_CLEAR_SECS),
         clipboard_clear_handle: Mutex::new(None),

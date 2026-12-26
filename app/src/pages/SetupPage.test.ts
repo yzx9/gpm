@@ -610,13 +610,47 @@ describe("SetupPage", () => {
       );
     });
 
-    it("shows an unsupported alert for a post-quantum identity", async () => {
-      const wrapper = await mountAtStep2([]);
+    it.each(["", "AGE-SECRET-KEY-PQ-1"])(
+      "ignores a late match after editing to %j",
+      async (value) => {
+        const wrapper = await mountAtStep2([
+          { public_key: "age1pq1stale", comment: null, key_type: "post_quantum" },
+        ]);
+        let resolve!: (value: unknown) => void;
+        vi.mocked(invoke).mockReturnValueOnce(
+          new Promise((done) => {
+            resolve = done;
+          }),
+        );
+        const input = wrapper.get("#identity");
+        await input.setValue("AGE-SECRET-KEY-PQ-1XYZ");
+        await input.setValue(value);
+        resolve({ key_type: "post_quantum", encrypted: false, recipient: "age1pq1stale" });
+        await flushPromises();
+        expect(wrapper.get("[data-pubkey='age1pq1stale']").classes()).not.toContain(
+          "border-accent",
+        );
+        if (!value) expect(wrapper.find("#identity-passphrase").exists()).toBe(false);
+      },
+    );
 
-      await wrapper.find('textarea[id="identity"]').setValue("AGE-SECRET-KEY-PQ-1XYZ");
+    it("matches a pasted hybrid identity and offers passphrase protection", async () => {
+      const recipient = "age1pq1example";
+      const wrapper = await mountAtStep2([
+        { public_key: recipient, comment: null, key_type: "post_quantum" },
+      ]);
+      vi.mocked(invoke).mockResolvedValueOnce({
+        key_type: "post_quantum",
+        encrypted: false,
+        recipient,
+      });
+      await wrapper
+        .find('textarea[id="identity"]')
+        .setValue(`# created: 2026-12-26\n# public key: ${recipient}\nAGE-SECRET-KEY-PQ-1XYZ\n`);
       await flushPromises();
 
-      expect(wrapper.text()).toContain("Post-quantum age keys aren't supported");
+      expect(wrapper.find(`[data-pubkey='${recipient}']`).classes()).toContain("border-accent");
+      expect(wrapper.find("#identity-passphrase").exists()).toBe(true);
     });
 
     it("shows an unsupported alert for an age-plugin identity", async () => {
@@ -891,6 +925,99 @@ describe("SetupPage", () => {
       expect(invoke).not.toHaveBeenCalledWith("complete_setup_from_file", expect.anything());
     });
 
+    it("ignores a delayed paste error after switching to a picked key", async () => {
+      const { wrapper, pickBtn } = await mountStep2WithUpload();
+      let reject!: (error: unknown) => void;
+      vi.mocked(invoke).mockReturnValueOnce(
+        new Promise((_, fail) => {
+          reject = fail;
+        }),
+      );
+      await wrapper.get("#identity").setValue("AGE-SECRET-KEY-PQ-1XYZ");
+      vi.mocked(invoke).mockResolvedValueOnce({
+        key_type: "x25519",
+        encrypted: false,
+        filename: "next.txt",
+        recipient: "age1next",
+      });
+      await pickBtn!.trigger("click");
+      await flushPromises();
+      reject(new Error("rejected paste"));
+      await flushPromises();
+      expect(wrapper.text()).toContain("age1next");
+      expect(wrapper.text()).not.toContain("doesn't look like a valid age or SSH key");
+    });
+
+    it("labels a wrapped age file only after its hybrid identity is verified", async () => {
+      const { wrapper, pickBtn } = await mountStep2WithUpload();
+      vi.mocked(invoke).mockResolvedValueOnce({
+        key_type: "age_encrypted",
+        encrypted: true,
+        filename: "identity.age",
+        recipient: null,
+      });
+      await pickBtn!.trigger("click");
+      await flushPromises();
+      expect(wrapper.text()).not.toContain("x25519");
+      expect(wrapper.text()).not.toContain("Age (PQ)");
+      vi.mocked(invoke).mockResolvedValueOnce({
+        key_type: "post_quantum",
+        recipient: "age1pq1derived",
+      });
+      await wrapper.get('input[type="password"]').setValue("test-pass");
+      await wrapper
+        .findAll("button")
+        .find((b) => b.text().includes("Unlock & verify"))!
+        .trigger("click");
+      await flushPromises();
+      expect(wrapper.text()).toContain("Age (PQ)");
+      expect(wrapper.text()).toContain("age1pq1derived");
+    });
+
+    it("ignores verification of a removed file after another file is picked", async () => {
+      const { wrapper, pickBtn } = await mountStep2WithUpload();
+      vi.mocked(invoke).mockResolvedValueOnce({
+        key_type: "age_encrypted",
+        encrypted: true,
+        filename: "first.age",
+        recipient: null,
+      });
+      await pickBtn!.trigger("click");
+      await flushPromises();
+      let resolve!: (value: unknown) => void;
+      vi.mocked(invoke).mockReturnValueOnce(
+        new Promise((done) => {
+          resolve = done;
+        }),
+      );
+      await wrapper.get('input[type="password"]').setValue("test-pass");
+      await wrapper
+        .findAll("button")
+        .find((b) => b.text().includes("Unlock & verify"))!
+        .trigger("click");
+      await wrapper
+        .findAll("button")
+        .find((b) => b.text() === "Remove")!
+        .trigger("click");
+      await flushPromises();
+      vi.mocked(invoke).mockResolvedValueOnce({
+        key_type: "x25519",
+        encrypted: false,
+        filename: "next.txt",
+        recipient: "age1next",
+      });
+      await wrapper
+        .findAll("button")
+        .find((b) => b.text().includes("Upload identity file"))!
+        .trigger("click");
+      await flushPromises();
+      resolve({ key_type: "post_quantum", recipient: "age1pq1previous" });
+      await flushPromises();
+      expect(wrapper.text()).toContain("next.txt");
+      expect(wrapper.text()).toContain("age1next");
+      expect(wrapper.text()).not.toContain("age1pq1previous");
+    });
+
     it("unlocks an encrypted file and reveals its public key", async () => {
       vi.mocked(invoke)
         .mockResolvedValueOnce(true) // is_repo_ready
@@ -916,6 +1043,7 @@ describe("SetupPage", () => {
       expect(unlockBtn).toBeDefined();
 
       vi.mocked(invoke).mockResolvedValueOnce({
+        key_type: "ssh_ed25519",
         recipient: "ssh-ed25519 AAAAderivedrecipient",
       }); // verify_picked_identity
       await wrapper.find('input[type="password"]').setValue("the-passphrase");

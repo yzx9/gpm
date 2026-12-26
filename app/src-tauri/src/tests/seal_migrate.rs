@@ -34,7 +34,7 @@ async fn keyed_state(dir: &Path) -> AppState {
         app_config: Arc::new(AppConfigStore::new(dir).await),
         app_handle: None,
         lock_timer: IdleTimer::new(),
-        pending_identity: Mutex::new(None),
+        pending_identity: crate::setup::IdentitySlot::default(),
         lock_mode: Mutex::new(rustpass::LockMode::default()),
         clipboard_clear_secs: Mutex::new(rustpass::config::DEFAULT_CLIPBOARD_CLEAR_SECS),
         clipboard_clear_handle: Mutex::new(None),

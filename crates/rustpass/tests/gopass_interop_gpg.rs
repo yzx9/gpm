@@ -708,9 +708,7 @@ done
             .save_identity(&identity_armor, None)
             .await
             .expect("save_identity accepts the GPG key matching .gpg-id");
-        // No-passphrase key: unlock("") strips nothing but populates the
-        // identity cache `Store::get` requires for a PgpSecretKey identity.
-        store.unlock("").await.expect("unlock the plain GPG key");
+        assert!(!store.is_identity_encrypted().await);
 
         // Recipient-token CASE agreement is pinned separately by
         // `gpm_recipient_token_case_matches_gopass` (gpm now uppercases the hex
@@ -776,7 +774,7 @@ done
             .save_identity(&identity_armor, None)
             .await
             .expect("save_identity accepts the GPG key");
-        store.unlock("").await.expect("unlock the plain GPG key");
+        assert!(!store.is_identity_encrypted().await);
         // No origin → local-only writes (avoid the push path).
         store.set_autosync(false);
 

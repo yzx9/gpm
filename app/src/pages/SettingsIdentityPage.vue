@@ -722,7 +722,7 @@ onMounted(async () => {
     </BaseAlert>
 
     <div v-else class="flex flex-col gap-4">
-      <!-- Passphrase management (x25519 identities only — SSH keys rely on
+      <!-- Passphrase management (native age identities only — SSH keys rely on
            their own native passphrase protection). Set / change run in the
            shared passphrase modal, which is the commit boundary. -->
       <BaseCard

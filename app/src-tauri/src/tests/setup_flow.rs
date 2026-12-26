@@ -79,7 +79,7 @@ async fn verify_pasted_non_encrypted_identity_errors() {
 async fn verify_with_no_pending_identity_errors() {
     let (state, _guard) = make_unlocked_state(&[]).await;
     assert!(
-        state.pending_identity.lock().unwrap().is_none(),
+        state.pending_identity.take_key().is_none(),
         "precondition: nothing picked"
     );
 
@@ -98,7 +98,7 @@ async fn verify_failure_abandons_picked_identity() {
     let (identity, _recipient) = generate_test_keypair();
 
     // Pick an unencrypted identity (so verify hits the not-encrypted error path).
-    *state.pending_identity.lock().unwrap() = Some(setup::PendingIdentity {
+    state.pending_identity.stage_key(setup::PendingIdentity {
         identity: Zeroizing::new(identity),
         info: IdentityInfo {
             key_type: KeyType::X25519,
@@ -112,7 +112,7 @@ async fn verify_failure_abandons_picked_identity() {
         .expect_err("a not-encrypted identity has nothing to verify");
     assert_eq!(err.code, "IDENTITY_NOT_ENCRYPTED");
     assert!(
-        state.pending_identity.lock().unwrap().is_none(),
+        state.pending_identity.take_key().is_none(),
         "a verify failure must abandon the picked file"
     );
 }
@@ -125,7 +125,7 @@ async fn verify_picked_correct_ssh_passphrase_derives_recipient() {
     let (state, _guard) = make_unlocked_state(&[]).await;
     let pair = rustpass::ssh::generate_keypair(Some("test-passphrase"))
         .expect("generate encrypted SSH keypair");
-    *state.pending_identity.lock().unwrap() = Some(setup::PendingIdentity {
+    state.pending_identity.stage_key(setup::PendingIdentity {
         identity: Zeroizing::new(pair.private_key.to_string()),
         info: IdentityInfo {
             key_type: KeyType::SshEd25519,
@@ -147,7 +147,7 @@ async fn verify_picked_wrong_ssh_passphrase_abandons() {
     let (state, _guard) = make_unlocked_state(&[]).await;
     let pair = rustpass::ssh::generate_keypair(Some("test-passphrase"))
         .expect("generate encrypted SSH keypair");
-    *state.pending_identity.lock().unwrap() = Some(setup::PendingIdentity {
+    state.pending_identity.stage_key(setup::PendingIdentity {
         identity: Zeroizing::new(pair.private_key.to_string()),
         info: IdentityInfo {
             key_type: KeyType::SshEd25519,
@@ -161,7 +161,7 @@ async fn verify_picked_wrong_ssh_passphrase_abandons() {
         .expect_err("wrong passphrase should error");
     assert_eq!(err.code, "WRONG_PASSPHRASE");
     assert!(
-        state.pending_identity.lock().unwrap().is_none(),
+        state.pending_identity.take_key().is_none(),
         "an SSH verify failure must abandon the picked file"
     );
 }
@@ -186,7 +186,7 @@ async fn verify_pasted_unencrypted_ssh_errors() {
 async fn verify_picked_correct_gpg_passphrase_re_stages_armor() {
     let (state, _guard) = make_unlocked_state(&[]).await;
     let armor = std::str::from_utf8(GPG_FIXTURE_SECRET).expect("fixture armor utf-8");
-    *state.pending_identity.lock().unwrap() = Some(setup::PendingIdentity {
+    state.pending_identity.stage_key(setup::PendingIdentity {
         identity: Zeroizing::new(armor.to_string()),
         info: IdentityInfo {
             key_type: KeyType::Gpg,
@@ -206,12 +206,11 @@ async fn verify_picked_correct_gpg_passphrase_re_stages_armor() {
 
     // Load-bearing: the re-staged identity is the SAME S2K armor, byte-for-byte
     // (not an unlocked/re-armored form, which the at-rest store can't use).
-    let guard = state.pending_identity.lock().unwrap();
-    let re_staged = guard
-        .as_ref()
-        .expect("a successful verify re-stores the identity")
-        .identity
-        .as_str();
+    let pending = state
+        .pending_identity
+        .take_key()
+        .expect("re-staged identity");
+    let re_staged = pending.identity.as_str();
     assert_eq!(
         re_staged, armor,
         "the GPG S2K armor must be re-staged byte-unchanged"
@@ -225,7 +224,7 @@ async fn verify_picked_correct_gpg_passphrase_re_stages_armor() {
 async fn verify_picked_wrong_gpg_passphrase_abandons() {
     let (state, _guard) = make_unlocked_state(&[]).await;
     let armor = std::str::from_utf8(GPG_FIXTURE_SECRET).expect("fixture armor utf-8");
-    *state.pending_identity.lock().unwrap() = Some(setup::PendingIdentity {
+    state.pending_identity.stage_key(setup::PendingIdentity {
         identity: Zeroizing::new(armor.to_string()),
         info: IdentityInfo {
             key_type: KeyType::Gpg,
@@ -239,7 +238,7 @@ async fn verify_picked_wrong_gpg_passphrase_abandons() {
         .expect_err("wrong passphrase should error");
     assert_eq!(err.code, "WRONG_PASSPHRASE");
     assert!(
-        state.pending_identity.lock().unwrap().is_none(),
+        state.pending_identity.take_key().is_none(),
         "a GPG verify failure must abandon the picked file"
     );
 }
