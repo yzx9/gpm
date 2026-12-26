@@ -23,6 +23,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A failed search in an empty store no longer shows “No matches”.
 - Dropdown options now leave more space on both sides.
 - Dividers between rows on the Settings page are now straight instead of curving at the ends.
 

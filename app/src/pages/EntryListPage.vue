@@ -89,7 +89,6 @@ const hasMore = ref(false);
 const hasFetchedOnce = ref(false);
 const activeQuery = ref(""); // the query the currently-displayed pages belong to
 const search = ref("");
-const searchError = ref(false);
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
 let reqId = 0; // monotonic; bumped per fetch so stale page responses are dropped
 const loading = ref(false);
@@ -201,14 +200,12 @@ async function fetchPage(q: string, offset: number, replace: boolean) {
     hasMore.value = page.has_more;
     activeQuery.value = q; // load-more continues whatever is displayed
     error.value = "";
-    searchError.value = false;
     hasFetchedOnce.value = true; // state is known (even if this page was empty)
   } catch (e) {
     if (myId !== reqId) return;
     console.error("[entry-list] load failed", e);
     const msg = (e as AppError)?.message || t("entries.loadFailed");
     if (replace && q.trim()) {
-      searchError.value = true;
       toast.danger(msg);
       void fetchPage("", 0, true); // fall back to browse page 0
     } else if (replace) {
@@ -695,9 +692,9 @@ defineExpose({ syncRepo });
       <span>{{ t("entries.loadingEntries") }}</span>
     </div>
     <div v-else-if="displayedEntries.length === 0 && !error" class="text-center text-muted py-8">
-      <template v-if="search.trim() && !searchError">
+      <template v-if="activeQuery">
         <BaseIcon :icon="Search" :size="40" class="block mb-2 mx-auto text-muted" />
-        <p>{{ t("entries.noMatches", { query: search }) }}</p>
+        <p>{{ t("entries.noMatches", { query: activeQuery }) }}</p>
       </template>
       <template v-else>
         <BaseIcon :icon="Lock" :size="40" class="block mb-2 mx-auto text-muted" />
