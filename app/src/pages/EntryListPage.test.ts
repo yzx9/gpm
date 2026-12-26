@@ -475,6 +475,23 @@ describe("EntryListPage", () => {
       expect(wrapper.text()).not.toContain("No matches"); // not a misleading empty
     });
 
+    it("does not report no matches when search fails and the fallback store is empty", async () => {
+      when("list_entries", page([]));
+      reject("search_entries", { message: "boom" });
+      const wrapper = mountPage();
+      await flushPromises();
+      const input = wrapper.get('input[type="search"]');
+      await input.setValue("missing");
+      await vi.advanceTimersByTimeAsync(150);
+      expect(wrapper.text()).toContain("No passwords yet");
+      expect(wrapper.text()).not.toContain("No matches");
+
+      when("search_entries", page([]));
+      await input.setValue("other");
+      await vi.advanceTimersByTimeAsync(150);
+      expect(wrapper.text()).toContain("No matches");
+    });
+
     it("only the latest query is searched when typing fast (debounce coalescing)", async () => {
       when("list_entries", page(sampleEntries));
       when("search_entries", page([{ path: "github.com/token.age", name: "github-token" }]));
