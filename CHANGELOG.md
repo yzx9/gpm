@@ -18,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Scrolling through large stores on the home screen is smoother, even after loading many pages.
 - The Licenses page uses each license name as a collapsible card title, with packages listed
   underneath instead of in individually outlined rows.
 
