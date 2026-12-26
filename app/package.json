@@ -1,6 +1,6 @@
 {
   "name": "gpm",
-  "version": "0.20.1",
+  "version": "0.21.0",
   "private": true,
   "license": "MIT OR Apache-2.0",
   "author": "Zexin Yuan <gpm@yzx9.xyz> (https://github.com/yzx9)",

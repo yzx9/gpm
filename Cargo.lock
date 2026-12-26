@@ -953,7 +953,7 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
 name = "codegen"
-version = "0.20.1"
+version = "0.21.0"
 dependencies = [
  "gpm",
  "rustpass",
@@ -2416,7 +2416,7 @@ dependencies = [
 
 [[package]]
 name = "gpm"
-version = "0.20.1"
+version = "0.21.0"
 dependencies = [
  "age",
  "base64 0.23.1",
@@ -4953,7 +4953,7 @@ dependencies = [
 
 [[package]]
 name = "rustpass"
-version = "0.20.1"
+version = "0.21.0"
 dependencies = [
  "aes-gcm 0.11.1",
  "age",
@@ -5908,7 +5908,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-background-work"
-version = "0.20.1"
+version = "0.21.0"
 dependencies = [
  "log",
  "serde",
@@ -5933,7 +5933,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-clipboard-notify"
-version = "0.20.1"
+version = "0.21.0"
 dependencies = [
  "log",
  "serde",
@@ -5944,7 +5944,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-device-info"
-version = "0.20.1"
+version = "0.21.0"
 dependencies = [
  "serde",
  "tauri",
@@ -5971,7 +5971,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-file-picker"
-version = "0.20.1"
+version = "0.21.0"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -5983,7 +5983,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-file-save"
-version = "0.20.1"
+version = "0.21.0"
 dependencies = [
  "serde",
  "tauri",
@@ -6018,7 +6018,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-keystore"
-version = "0.20.1"
+version = "0.21.0"
 dependencies = [
  "base64 0.23.1",
  "log",
@@ -6094,7 +6094,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-safe-area"
-version = "0.20.1"
+version = "0.21.0"
 dependencies = [
  "tauri",
  "tauri-plugin",
@@ -6102,7 +6102,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-screen-secure"
-version = "0.20.1"
+version = "0.21.0"
 dependencies = [
  "tauri",
  "tauri-plugin",

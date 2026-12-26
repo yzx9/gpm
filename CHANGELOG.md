@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [v0.21.0] - 2026-12-26
+
 ### Added
 
 - **SSH key rotation.** The SSH key screen can now **replace** a stored key in place: paste a new
@@ -1208,7 +1210,8 @@ built with Tauri v2 + Rust + Vue 3.
 - Pull-to-refresh to sync with remote repository
 - Android APK signing and per-architecture release builds
 
-[Unreleased]: https://github.com/yzx9/gpm/compare/v0.20.1...HEAD
+[Unreleased]: https://github.com/yzx9/gpm/compare/v0.21.0...HEAD
+[v0.21.0]: https://github.com/yzx9/gpm/compare/v0.20.1...v0.21.0
 [v0.20.1]: https://github.com/yzx9/gpm/compare/v0.20.0...v0.20.1
 [v0.20.0]: https://github.com/yzx9/gpm/compare/v0.19.2...v0.20.0
 [v0.19.2]: https://github.com/yzx9/gpm/compare/v0.19.1...v0.19.2
