@@ -85,6 +85,7 @@ pub(crate) struct PickedIdentityResult {
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct VerifiedIdentityResult {
     pub(crate) recipient: String,
+    pub(crate) key_type: String,
 }
 
 /// Which kind of identity [`generate_identity`] should mint for the create flow.
@@ -93,6 +94,8 @@ pub(crate) struct VerifiedIdentityResult {
 pub(crate) enum CreateIdentityKind {
     /// Native x25519 age identity.
     Age,
+    /// Native hybrid ML-KEM-768 + X25519 age identity.
+    Pq,
     /// ed25519 SSH keypair.
     Ssh,
 }
@@ -127,6 +130,71 @@ pub(crate) struct PendingIdentity {
     /// Type + encryption status of the *current* identity (updated to
     /// unencrypted after an age-encrypted identity is decrypted at verify time).
     pub(crate) info: IdentityInfo,
+}
+
+enum StagedIdentity {
+    WrappedAge(Zeroizing<Vec<u8>>),
+    Key(PendingIdentity),
+}
+
+#[derive(Default)]
+struct SlotState {
+    generation: u64,
+    staged: Option<StagedIdentity>,
+}
+
+/// A clear, pick or mint invalidates any earlier in-flight verification.
+#[derive(Default)]
+pub(crate) struct IdentitySlot(std::sync::Mutex<SlotState>);
+
+impl IdentitySlot {
+    fn begin(&self) -> (u64, Option<StagedIdentity>) {
+        let mut slot = self.0.lock().expect("pending_identity lock poisoned");
+        slot.generation = slot.generation.wrapping_add(1);
+        (slot.generation, slot.staged.take())
+    }
+
+    fn finish(&self, generation: u64, identity: StagedIdentity) -> Result<(), Error> {
+        let mut slot = self.0.lock().expect("pending_identity lock poisoned");
+        if slot.generation != generation {
+            return Err(Error::new(
+                ErrorCode::Cancelled,
+                "Identity selection changed",
+            ));
+        }
+        slot.staged = Some(identity);
+        Ok(())
+    }
+
+    fn clear(&self) {
+        self.begin();
+    }
+
+    fn gpg_key(&self) -> Result<Zeroizing<String>, Error> {
+        let slot = self.0.lock().expect("pending_identity lock poisoned");
+        match slot.staged.as_ref() {
+            Some(StagedIdentity::Key(key)) if key.info.key_type == KeyType::Gpg => {
+                Ok(key.identity.clone())
+            }
+            _ => Err(Error::new(
+                ErrorCode::NoIdentity,
+                "No GPG identity staged — import a key first",
+            )),
+        }
+    }
+
+    pub(crate) fn take_key(&self) -> Option<PendingIdentity> {
+        match self.begin().1 {
+            Some(StagedIdentity::Key(key)) => Some(key),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stage_key(&self, key: PendingIdentity) {
+        let (generation, _) = self.begin();
+        self.finish(generation, StagedIdentity::Key(key)).unwrap();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -223,8 +291,8 @@ pub(crate) async fn clone_repo(
 /// public recipient**; the secret identity never reaches the `WebView`. It is
 /// saved later by [`complete_setup_from_file`], which consumes the staged copy.
 ///
-/// `Age` mints a native x25519 key; `Ssh` mints an ed25519 keypair, optionally
-/// encrypted with `passphrase`. For `Age` the `passphrase` is ignored at mint
+/// `Age` and `Pq` mint classic and hybrid age keys; `Ssh` mints an ed25519 keypair, optionally
+/// encrypted with `passphrase`. For both age types the `passphrase` is ignored at mint
 /// time (it is applied as seal encryption by `complete_setup_from_file`).
 #[tauri::command]
 #[allow(clippy::needless_pass_by_value)]
@@ -246,14 +314,22 @@ pub(crate) fn generate_identity_core(
     passphrase: Option<&str>,
 ) -> Result<String, Error> {
     log::info!("setup: generate-identity {kind:?}");
+    let (generation, _) = state.pending_identity.begin();
     let (identity, recipient, info) = match kind {
-        CreateIdentityKind::Age => {
-            let generated = rustpass::crypto::generate_age_identity();
+        CreateIdentityKind::Age | CreateIdentityKind::Pq => {
+            let (generated, key_type) = if matches!(kind, CreateIdentityKind::Pq) {
+                (
+                    rustpass::crypto::generate_pq_age_identity(),
+                    KeyType::PostQuantum,
+                )
+            } else {
+                (rustpass::crypto::generate_age_identity(), KeyType::X25519)
+            };
             (
                 generated.identity,
                 generated.recipient.clone(),
                 IdentityInfo {
-                    key_type: KeyType::X25519,
+                    key_type,
                     encrypted: false,
                     recipient: Some(generated.recipient),
                 },
@@ -274,15 +350,10 @@ pub(crate) fn generate_identity_core(
         }
     };
 
-    // Stage the secret in backend state; the frontend only ever sees the
-    // recipient. Overwrites any prior staged identity (matches pick_identity_file).
-    {
-        let mut guard = state
-            .pending_identity
-            .lock()
-            .expect("pending_identity lock poisoned");
-        *guard = Some(PendingIdentity { identity, info });
-    }
+    state.pending_identity.finish(
+        generation,
+        StagedIdentity::Key(PendingIdentity { identity, info }),
+    )?;
     Ok(recipient)
 }
 
@@ -338,24 +409,8 @@ pub(crate) async fn create_gpg_store(
     ssh_passphrase: Option<String>,
 ) -> Result<(), Error> {
     log::info!("setup: create-gpg-store");
-    // Read (clone) the staged identity text — do NOT take() it; the subsequent
-    // complete_setup_from_file consumes it to persist the secret. Wrapped in
-    // Zeroizing so the cloned armor is wiped on drop, matching PendingIdentity.
-    let identity = {
-        let guard = state
-            .pending_identity
-            .lock()
-            .expect("pending_identity lock poisoned");
-        match &*guard {
-            Some(p) => Zeroizing::new(p.identity.as_str().to_string()),
-            None => {
-                return Err(Error::new(
-                    ErrorCode::NoIdentity,
-                    "No GPG identity staged — import a key first",
-                ));
-            }
-        }
-    };
+    // Leave the staged key for complete_setup_from_file.
+    let identity = state.pending_identity.gpg_key()?;
     let auth = rustpass::pick_auth(
         pat.as_deref(),
         ssh_key.as_deref(),
@@ -395,7 +450,7 @@ pub(crate) fn validate_identity(identity: String) -> Result<IdentityInfoResult, 
 
 /// Step 2 of setup: save the age identity and complete configuration.
 ///
-/// The `passphrase` is used based on identity type: for x25519 keys it
+/// The `passphrase` is used based on identity type: for native age keys it
 /// optionally encrypts the identity at rest; for SSH keys it decrypts the
 /// private key for recipient derivation (SSH keys are never re-encrypted by
 /// gpm — they rely on their own passphrase protection, matching age's design).
@@ -436,45 +491,56 @@ pub(crate) async fn pick_identity_file(
     state: State<'_, AppState>,
 ) -> Result<PickedIdentityResult, Error> {
     log::info!("setup: pick-identity-file");
+    let (generation, _) = state.pending_identity.begin();
     let picked = app
         .file_picker()
         .pick()
         .await
         .map_err(map_file_picker_error)?;
 
-    let text = str::from_utf8(&picked.bytes).map_err(|_| {
+    stage_picked(&state, generation, picked.bytes, picked.filename).await
+}
+
+async fn stage_picked(
+    state: &AppState,
+    generation: u64,
+    bytes: Vec<u8>,
+    filename: Option<String>,
+) -> Result<PickedIdentityResult, Error> {
+    let bytes = Zeroizing::new(bytes);
+    if bytes.starts_with(b"age-encryption.org/v1\n")
+        || classify_identity(&bytes) == IdentityType::AgeEncrypted
+    {
+        state
+            .pending_identity
+            .finish(generation, StagedIdentity::WrappedAge(bytes))?;
+        return Ok(PickedIdentityResult {
+            key_type: "age_encrypted".into(),
+            encrypted: true,
+            filename,
+            recipient: None,
+            user_id: None,
+            fingerprint: None,
+            is_recipient: None,
+        });
+    }
+    let text = str::from_utf8(&bytes).map_err(|_| {
         Error::new(
             ErrorCode::InvalidIdentity,
             "Identity file is not valid UTF-8",
         )
     })?;
-
-    let (info, recipient, gpg) = match classify_identity(&picked.bytes) {
-        IdentityType::X25519 | IdentityType::SshEd25519 | IdentityType::SshRsa => {
+    let normalized = rustpass::identity::normalize_identity_text(text);
+    let (info, recipient, gpg) = match classify_identity(normalized.as_bytes()) {
+        IdentityType::X25519
+        | IdentityType::PostQuantum
+        | IdentityType::SshEd25519
+        | IdentityType::SshRsa => {
             let info = rustpass::recipient::validate_identity(text)?;
             // validate_identity already derives the recipient when no passphrase
             // is needed; reuse it instead of deriving a second time.
             let recipient = info.recipient.clone();
             (info, recipient, None)
-        }
-        IdentityType::AgeEncrypted => {
-            // A passphrase-encrypted x25519 identity (e.g. encrypted with age).
-            // Cannot be used until unlocked.
-            (
-                IdentityInfo {
-                    key_type: KeyType::X25519,
-                    encrypted: true,
-                    recipient: None,
-                },
-                None,
-                None,
-            )
-        }
-        IdentityType::PostQuantum => {
-            return Err(Error::new(
-                ErrorCode::PostQuantumNotSupported,
-                "Post-quantum (ML-KEM-768 / X-Wing) age keys aren't supported yet",
-            ));
         }
         IdentityType::Plugin => {
             // An age plugin identity (age-plugin-yubikey, …). Recognized, but
@@ -486,7 +552,7 @@ pub(crate) async fn pick_identity_file(
                  plugin recipients are, but decrypting with a plugin identity is not",
             ));
         }
-        IdentityType::Unknown => {
+        IdentityType::Unknown | IdentityType::AgeEncrypted => {
             return Err(Error::new(
                 ErrorCode::InvalidIdentity,
                 "File is not a recognized age or SSH identity",
@@ -500,6 +566,12 @@ pub(crate) async fn pick_identity_file(
             // authoritative membership gate + crypto-kind persist run in
             // `save_identity` (complete step).
             let preview = state.store.gpg_identity_preview(text).await?;
+            if !preview.encrypted {
+                return Err(Error::new(
+                    ErrorCode::InvalidIdentity,
+                    "Import a passphrase-protected GPG secret key",
+                ));
+            }
             let info = IdentityInfo {
                 key_type: KeyType::Gpg,
                 encrypted: true,
@@ -513,26 +585,20 @@ pub(crate) async fn pick_identity_file(
     let result = PickedIdentityResult {
         key_type: key_type_string(info.key_type).to_string(),
         encrypted: info.encrypted,
-        filename: picked.filename.clone(),
+        filename,
         recipient: recipient.clone(),
         user_id: gpg.as_ref().and_then(|p| p.user_id.clone()),
         fingerprint: gpg.as_ref().map(|p| p.fingerprint.clone()),
         is_recipient: gpg.as_ref().and_then(|p| p.is_recipient),
     };
 
-    // Hold the identity text (still encrypted for age-encrypted / SSH); drop any
-    // previously picked identity (Zeroizing on drop).
-    {
-        let mut guard = state
-            .pending_identity
-            .lock()
-            .expect("pending_identity lock poisoned");
-        *guard = Some(PendingIdentity {
+    state.pending_identity.finish(
+        generation,
+        StagedIdentity::Key(PendingIdentity {
             identity: Zeroizing::new(text.to_string()),
             info,
-        });
-    }
-    log::info!("setup: picked {:?}", result.filename);
+        }),
+    )?;
     Ok(result)
 }
 
@@ -558,82 +624,86 @@ pub(crate) async fn verify_picked(
     state: &AppState,
     passphrase: String,
 ) -> Result<VerifiedIdentityResult, Error> {
-    // Take the pending identity; it is only re-stored on success, so any error
-    // (incl. a wrong passphrase) abandons the file.
-    let pending = {
-        let mut guard = state
-            .pending_identity
-            .lock()
-            .expect("pending_identity lock poisoned");
-        guard.take()
-    }
-    .ok_or_else(|| Error::new(ErrorCode::NoIdentity, "No identity file selected"))?;
-
-    let mut pending = pending;
-
-    let recipient = match (pending.info.key_type, pending.info.encrypted) {
-        // Encrypted SSH: validate the passphrase, then derive the recipient.
-        (KeyType::SshEd25519 | KeyType::SshRsa, true) => {
-            let pw = passphrase.clone();
-            let identity_text = pending.identity.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                rustpass::recipient::derive_ssh_recipient(&identity_text, &pw)
-            })
-            .await
-            .map_err(|e| Error::new(ErrorCode::StoreError, e.to_string()))??
-        }
-        // Age-encrypted x25519: decrypt to the bare key, then derive.
-        (KeyType::X25519, true) => {
-            let pw = passphrase.clone();
-            let enc: Vec<u8> = pending.identity.as_bytes().to_vec();
+    let (generation, staged) = state.pending_identity.begin();
+    let staged =
+        staged.ok_or_else(|| Error::new(ErrorCode::NoIdentity, "No identity file selected"))?;
+    let passphrase = Zeroizing::new(passphrase);
+    let (pending, recipient) = match staged {
+        StagedIdentity::WrappedAge(enc) => {
             let bare = tauri::async_runtime::spawn_blocking(move || {
-                rustpass::crypto::decrypt_identity(&pw, &enc)
+                rustpass::crypto::decrypt_identity(&passphrase, &enc).map(Zeroizing::new)
             })
             .await
             .map_err(|e| Error::new(ErrorCode::StoreError, e.to_string()))??;
-            let bare_str = str::from_utf8(&bare).map_err(|_| {
-                Error::new(
-                    ErrorCode::InvalidIdentity,
-                    "Decrypted identity is not valid UTF-8",
-                )
-            })?;
-            let bare_info = rustpass::recipient::validate_identity(bare_str)?;
-            // validate_identity already derives the bare key's recipient.
-            let recipient = bare_info.recipient.clone();
-            // The pending identity is now the decrypted bare key.
-            pending.identity = Zeroizing::new(bare_str.to_string());
-            pending.info = bare_info;
-            recipient.expect("a bare x25519 identity always derives a recipient")
+            let pending = unwrapped_age_key(&bare)?;
+            let recipient =
+                pending.info.recipient.clone().ok_or_else(|| {
+                    Error::new(ErrorCode::InvalidIdentity, "Missing age recipient")
+                })?;
+            (pending, recipient)
         }
-        // GPG: validate the S2K passphrase (throwaway check). The S2K armor is
-        // re-staged byte-unchanged — GPG stores the S2K-locked form at rest,
-        // unlike age which decrypts to a bare key. Recipient is public-packet
-        // data (no passphrase needed).
-        (KeyType::Gpg, true) => {
-            let identity_bytes = pending.identity.as_bytes().to_vec();
-            let pw = passphrase.clone();
-            GpgBackend
-                .validate_identity_passphrase(&identity_bytes, &pw)
-                .await?;
-            GpgBackend.identity_recipient(pending.identity.as_str(), None)?
-        }
-        _ => {
-            return Err(Error::new(
-                ErrorCode::IdentityNotEncrypted,
-                "Identity is not encrypted — nothing to verify",
-            ));
+        StagedIdentity::Key(pending) => {
+            let recipient = match (pending.info.key_type, pending.info.encrypted) {
+                (KeyType::SshEd25519 | KeyType::SshRsa, true) => {
+                    let identity = pending.identity.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        rustpass::recipient::derive_ssh_recipient(&identity, &passphrase)
+                    })
+                    .await
+                    .map_err(|e| Error::new(ErrorCode::StoreError, e.to_string()))??
+                }
+                (KeyType::Gpg, true) => {
+                    GpgBackend
+                        .validate_identity_passphrase(pending.identity.as_bytes(), &passphrase)
+                        .await?;
+                    GpgBackend.identity_recipient(&pending.identity, None)?
+                }
+                _ => {
+                    return Err(Error::new(
+                        ErrorCode::IdentityNotEncrypted,
+                        "Identity is not encrypted — nothing to verify",
+                    ));
+                }
+            };
+            (pending, recipient)
         }
     };
+    let key_type = key_type_string(pending.info.key_type).to_owned();
+    state
+        .pending_identity
+        .finish(generation, StagedIdentity::Key(pending))?;
+    Ok(VerifiedIdentityResult {
+        recipient,
+        key_type,
+    })
+}
 
-    // Re-store the now-usable identity.
+fn unwrapped_age_key(bytes: &[u8]) -> Result<PendingIdentity, Error> {
+    let invalid = || {
+        Error::new(
+            ErrorCode::InvalidIdentity,
+            "Expected a single native age key",
+        )
+    };
+    let text = str::from_utf8(bytes).map_err(|_| invalid())?;
+    let mut keys = text
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.starts_with('#'));
+    let key = keys.next().ok_or_else(invalid)?;
+    // Only native keys are re-sealed at save. Unwrapping SSH here would discard its protection.
+    if keys.next().is_some()
+        || !matches!(
+            classify_identity(key.as_bytes()),
+            IdentityType::X25519 | IdentityType::PostQuantum
+        )
     {
-        let mut guard = state
-            .pending_identity
-            .lock()
-            .expect("pending_identity lock poisoned");
-        *guard = Some(pending);
+        return Err(invalid());
     }
-    Ok(VerifiedIdentityResult { recipient })
+    Ok(PendingIdentity {
+        identity: Zeroizing::new(key.to_owned()),
+        info: rustpass::recipient::validate_identity(key)?,
+    })
 }
 
 /// Verify the passphrase for a pasted encrypted SSH identity and derive its
@@ -670,7 +740,10 @@ pub(crate) async fn verify_pasted(
             })
             .await
             .map_err(|e| Error::new(ErrorCode::StoreError, e.to_string()))??;
-            Ok(VerifiedIdentityResult { recipient })
+            Ok(VerifiedIdentityResult {
+                recipient,
+                key_type: key_type_string(info.key_type).to_owned(),
+            })
         }
         _ => Err(Error::new(
             ErrorCode::IdentityNotEncrypted,
@@ -690,9 +763,7 @@ pub(crate) async fn complete_setup_from_file(
 ) -> Result<(), Error> {
     let pending = state
         .pending_identity
-        .lock()
-        .expect("pending_identity lock poisoned")
-        .take()
+        .take_key()
         .ok_or_else(|| Error::new(ErrorCode::NoIdentity, "No identity file selected"))?;
 
     log::info!("setup: complete-from-file");
@@ -715,11 +786,7 @@ pub(crate) async fn complete_setup_from_file(
 #[allow(clippy::needless_pass_by_value, clippy::unnecessary_wraps)]
 pub(crate) fn clear_pending_identity(state: State<'_, AppState>) -> Result<(), Error> {
     log::info!("setup: clear-pending-identity");
-    let _ = state
-        .pending_identity
-        .lock()
-        .expect("pending_identity lock poisoned")
-        .take();
+    state.pending_identity.clear();
     Ok(())
 }
 
@@ -953,7 +1020,7 @@ mod tests {
             app_config: Arc::new(AppConfigStore::new(dir.path()).await),
             app_handle: None,
             lock_timer: IdleTimer::new(),
-            pending_identity: Mutex::new(None),
+            pending_identity: super::IdentitySlot::default(),
             lock_mode: Mutex::new(LockMode::default()),
             clipboard_clear_secs: Mutex::new(rustpass::config::DEFAULT_CLIPBOARD_CLEAR_SECS),
             clipboard_clear_handle: Mutex::new(None),
@@ -975,18 +1042,111 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn picker_rejects_unprotected_gpg_instead_of_prompting_for_a_fake_passphrase() {
+        use rustpass::crypto::{CryptoBackend, GpgBackend};
+        let (state, _dir) = pending_state().await;
+        let protected = include_bytes!("../../../crates/rustpass/tests/fixtures/gpg/secret.asc");
+        let plain = GpgBackend
+            .unlock_identity(protected, "test-passphrase-fixture-only")
+            .await
+            .unwrap();
+        let (generation, _) = state.pending_identity.begin();
+        let err = super::stage_picked(&state, generation, plain.to_vec(), None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "INVALID_IDENTITY");
+        assert!(err.message.contains("passphrase-protected"));
+        assert!(state.pending_identity.take_key().is_none());
+    }
+
+    #[tokio::test]
+    async fn pick_and_verify_binary_and_armored_hybrid_keys() {
+        use std::io::Read;
+        let _permit = crate::tests::crypto_permit().await;
+        let (state, _dir) = pending_state().await;
+        let key = rustpass::crypto::generate_pq_age_identity();
+        let wrapped =
+            rustpass::crypto::encrypt_identity("test-pass", key.identity.as_bytes()).unwrap();
+        let mut binary = Vec::new();
+        age::armor::ArmoredReader::new(wrapped.as_slice())
+            .read_to_end(&mut binary)
+            .unwrap();
+        assert!(binary.starts_with(b"age-encryption.org/v1\n"));
+        for bytes in [wrapped, binary] {
+            let (generation, _) = state.pending_identity.begin();
+            let picked = super::stage_picked(&state, generation, bytes, None)
+                .await
+                .unwrap();
+            assert_eq!(picked.key_type, "age_encrypted");
+            assert!(picked.encrypted && picked.recipient.is_none());
+            let verified = super::verify_picked(&state, "test-pass".into())
+                .await
+                .unwrap();
+            assert_eq!(verified.key_type, "post_quantum");
+            assert_eq!(verified.recipient, key.recipient);
+            let pending = state.pending_identity.take_key().unwrap();
+            assert_eq!(pending.info.key_type, KeyType::PostQuantum);
+            assert!(!pending.info.encrypted);
+            let derived =
+                rustpass::recipient::identity_to_recipient(&pending.identity, None).unwrap();
+            assert_eq!(derived, key.recipient);
+        }
+    }
+
+    #[test]
+    fn unwrapping_requires_one_native_identity() {
+        let ssh = rustpass::ssh::generate_keypair(None).unwrap();
+        assert!(super::unwrapped_age_key(ssh.private_key.as_bytes()).is_err());
+        let age = rustpass::crypto::generate_age_identity();
+        let file =
+            zeroize::Zeroizing::new(format!("# created: today\n{}\n", age.identity.as_str()));
+        assert!(super::unwrapped_age_key(file.as_bytes()).is_ok());
+        let multiple = zeroize::Zeroizing::new(file.repeat(2));
+        assert!(super::unwrapped_age_key(multiple.as_bytes()).is_err());
+    }
+
+    #[tokio::test]
+    async fn clear_or_replacement_invalidates_in_flight_identity() {
+        let (state, _dir) = pending_state().await;
+        for replace in [false, true] {
+            generate_identity_core(&state, CreateIdentityKind::Age, None).unwrap();
+            let (generation, pending) = state.pending_identity.begin();
+            if replace {
+                generate_identity_core(&state, CreateIdentityKind::Pq, None).unwrap();
+            } else {
+                state.pending_identity.clear();
+            }
+            let err = state
+                .pending_identity
+                .finish(generation, pending.unwrap())
+                .unwrap_err();
+            assert_eq!(err.code, "CANCELLED");
+            assert_eq!(
+                state.pending_identity.take_key().map(|p| p.info.key_type),
+                replace.then_some(KeyType::PostQuantum)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn pq_mints_and_stages_the_matching_secret() {
+        let (state, _dir) = pending_state().await;
+        let recipient = generate_identity_core(&state, CreateIdentityKind::Pq, None).unwrap();
+        assert!(recipient.starts_with("age1pq1"));
+        let pending = state.pending_identity.take_key().unwrap();
+        assert_eq!(pending.info.key_type, KeyType::PostQuantum);
+        let derived = rustpass::recipient::identity_to_recipient(&pending.identity, None).unwrap();
+        assert_eq!(derived, recipient);
+    }
+
+    #[tokio::test]
     async fn age_mints_and_stages_the_matching_secret() {
         let (state, _dir) = pending_state().await;
         let recipient =
             generate_identity_core(&state, CreateIdentityKind::Age, None).expect("age mint");
         assert!(recipient.starts_with("age1"), "recipient: {recipient}");
 
-        let pending = state
-            .pending_identity
-            .lock()
-            .expect("lock")
-            .take()
-            .expect("identity staged");
+        let pending = state.pending_identity.take_key().expect("identity staged");
         assert_eq!(pending.info.key_type, KeyType::X25519);
         assert!(!pending.info.encrypted);
         // The staged secret is the matching private key — never the recipient.
@@ -1008,12 +1168,7 @@ mod tests {
             recipient.starts_with("ssh-ed25519 "),
             "recipient: {recipient}"
         );
-        let pending = state
-            .pending_identity
-            .lock()
-            .expect("lock")
-            .take()
-            .expect("identity staged");
+        let pending = state.pending_identity.take_key().expect("identity staged");
         assert_eq!(pending.info.key_type, KeyType::SshEd25519);
         assert!(
             pending.info.encrypted,
@@ -1029,12 +1184,7 @@ mod tests {
 
         // Without a passphrase → not encrypted.
         generate_identity_core(&state, CreateIdentityKind::Ssh, None).unwrap();
-        let pending = state
-            .pending_identity
-            .lock()
-            .expect("lock")
-            .take()
-            .expect("identity staged");
+        let pending = state.pending_identity.take_key().expect("identity staged");
         assert!(!pending.info.encrypted);
     }
 
@@ -1043,12 +1193,7 @@ mod tests {
         let (state, _dir) = pending_state().await;
         generate_identity_core(&state, CreateIdentityKind::Age, None).unwrap();
         generate_identity_core(&state, CreateIdentityKind::Ssh, None).unwrap();
-        let pending = state
-            .pending_identity
-            .lock()
-            .expect("lock")
-            .take()
-            .expect("identity staged");
+        let pending = state.pending_identity.take_key().expect("identity staged");
         // The most recent mint wins (matches pick_identity_file's overwrite).
         assert_eq!(pending.info.key_type, KeyType::SshEd25519);
     }

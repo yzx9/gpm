@@ -35,6 +35,7 @@ use std::sync::{Arc, Mutex};
 
 use age::Encryptor;
 use age::secrecy::ExposeSecret;
+#[allow(deprecated)] // Classic age fixtures.
 use age::x25519::{Identity, Recipient};
 use git2::build::RepoBuilder;
 use git2::{IndexAddOption, Repository, Signature};
@@ -70,6 +71,7 @@ pub(super) async fn crypto_permit() -> SemaphorePermit<'static> {
 }
 
 /// Generate a random x25519 keypair: `(identity_str, recipient_str)`.
+#[allow(deprecated)] // Classic age fixture.
 pub(super) fn generate_test_keypair() -> (String, String) {
     let sk = Identity::generate();
     let pk = sk.to_public();
@@ -77,6 +79,7 @@ pub(super) fn generate_test_keypair() -> (String, String) {
 }
 
 /// Encrypt `plaintext` to `recipient_str`, returning ciphertext bytes.
+#[allow(deprecated)] // Classic age fixture.
 fn encrypt_to_recipient(plaintext: &[u8], recipient_str: &str) -> Vec<u8> {
     let recipient = Recipient::from_str(recipient_str).unwrap();
     let recipient_dyn: &dyn age::Recipient = &recipient;
@@ -203,7 +206,7 @@ pub(super) async fn make_unlocked_state(entries: &[(&str, &[u8])]) -> (AppState,
         app_config: Arc::new(app_config),
         app_handle: None,
         lock_timer: IdleTimer::new(),
-        pending_identity: Mutex::new(None),
+        pending_identity: crate::setup::IdentitySlot::default(),
         lock_mode: Mutex::new(LockMode::default()),
         clipboard_clear_secs: Mutex::new(rustpass::config::DEFAULT_CLIPBOARD_CLEAR_SECS),
         clipboard_clear_handle: Mutex::new(None),
@@ -312,7 +315,7 @@ async fn active_or_device_facade_reads_the_registry_facade_post_relocate() {
         app_config: Arc::new(AppConfigStore::new(device_dir.path()).await),
         app_handle: None,
         lock_timer: IdleTimer::new(),
-        pending_identity: Mutex::new(None),
+        pending_identity: crate::setup::IdentitySlot::default(),
         lock_mode: Mutex::new(LockMode::default()),
         clipboard_clear_secs: Mutex::new(rustpass::config::DEFAULT_CLIPBOARD_CLEAR_SECS),
         clipboard_clear_handle: Mutex::new(None),

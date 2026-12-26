@@ -304,6 +304,27 @@ describe("CreateGpgFlow", () => {
 
   // ── clearing the staged identity ───────────────────────────────────────
 
+  it("does not verify a replacement key with a removed key's result", async () => {
+    pickGpgKey();
+    const wrapper = mount(CreateGpgFlow);
+    await clickButton(wrapper, "Import GPG key");
+    let resolve!: (value: unknown) => void;
+    vi.mocked(invoke).mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done;
+      }),
+    );
+    await wrapper.get("#gpg-verify-passphrase").setValue("first-pass");
+    await clickButton(wrapper, "Verify");
+    await clickButton(wrapper, "Remove");
+    await clickButton(wrapper, "Import GPG key");
+    resolve({ key_type: "gpg", recipient: "0xCAFEBABE12345678" });
+    await flushPromises();
+    expect(wrapper.find("#gpg-verify-passphrase").exists()).toBe(true);
+    await submit(wrapper);
+    expect(invoke).not.toHaveBeenCalledWith("create_gpg_store", expect.anything());
+  });
+
   it("drops the staged identity when the picked key is removed", async () => {
     pickGpgKey();
     const wrapper = mount(CreateGpgFlow);

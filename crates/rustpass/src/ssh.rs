@@ -311,6 +311,7 @@ mod tests {
     // ── to_unencrypted_pem ──────────────────────────────────────────────
 
     /// Encrypt `plaintext` to an SSH recipient string, returning ciphertext.
+    #[allow(deprecated)] // Classic SSH fixture.
     fn encrypt_to_ssh_recipient(plaintext: &[u8], recipient_str: &str) -> Vec<u8> {
         let recipient: ssh::Recipient = recipient_str.parse().unwrap();
         let recipients: Vec<Box<dyn age::Recipient>> = vec![Box::new(recipient)];

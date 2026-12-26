@@ -118,10 +118,16 @@ impl CryptoBackend for GpgBackend {
         identity: &[u8],
         view: &dyn RepoFileView,
     ) -> Result<Vec<u8>, Error> {
-        // Read each recipient's armored pubkey via the gopass token==filename
-        // invariant (`.public-keys/<verbatim token>`); shared with
-        // [`CryptoBackend::identity_is_recipient`].
-        let armors = self.read_recipient_armors(view).await?;
+        let recipients = self.list_recipients(view).await?;
+        // GnuPG's `!` forces a specific subkey. Resolving the certificate alone
+        // would let the default selector encrypt to a different subkey.
+        if recipients.iter().any(|r| r.public_key.ends_with('!')) {
+            return Err(Error::new(
+                ErrorCode::InvalidIdentity,
+                "Encryption to pinned GPG subkeys (!) in .gpg-id is not supported",
+            ));
+        }
+        let armors = Self::read_recipient_armors(view, recipients).await?;
 
         let plaintext = Zeroizing::new(plaintext.to_vec());
         let identity = Zeroizing::new(identity.to_vec());
@@ -176,8 +182,8 @@ impl CryptoBackend for GpgBackend {
         .await
     }
 
-    /// The gopass recipient id: `0x` + the last 16 hex of the primary
-    /// fingerprint (gopass's `Key.ID()`). The fingerprint is public-packet data,
+    /// The gopass recipient id: `0x` + 16 hex characters of the primary
+    /// fingerprint (first for v6, last for v4). The fingerprint is public-packet data,
     /// so no passphrase is needed — `_passphrase` is ignored.
     fn identity_recipient(
         &self,
@@ -189,13 +195,18 @@ impl CryptoBackend for GpgBackend {
         // attacker-controllable identity bytes, not just the parse.
         catch_unwind(AssertUnwindSafe(|| {
             let fp = secret_key_fingerprint(bytes)?;
-            if fp.len() < 25 {
-                return Err(Error::new(
-                    ErrorCode::InvalidIdentity,
-                    "GPG key fingerprint too short (v4 40-hex fingerprint required)",
-                ));
+            let id = match fp.len() {
+                64 => fp.get(..16),
+                40 => fp.get(24..),
+                _ => None,
             }
-            Ok(format!("0x{}", &fp[24..]))
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorCode::InvalidIdentity,
+                    "Expected a v4 or v6 fingerprint",
+                )
+            })?;
+            Ok(format!("0x{id}"))
         }))
         .map_err(|_| Error::new(ErrorCode::InvalidIdentity, "GPG secret key parse panicked"))?
     }
@@ -227,7 +238,8 @@ impl CryptoBackend for GpgBackend {
         // fingerprints; no passphrase needed (public-packet data). A token may be
         // a long key id OR a full fingerprint, so the comparison is by fingerprint
         // — not a naive string compare against `identity_recipient`'s `0x`+16hex.
-        let armors = self.read_recipient_armors(view).await?;
+        let recipients = self.list_recipients(view).await?;
+        let armors = Self::read_recipient_armors(view, recipients).await?;
         let identity = Zeroizing::new(identity.as_bytes().to_vec());
         blocking(move || {
             let our_fp = secret_key_fingerprint(&identity)?;
@@ -250,15 +262,13 @@ impl GpgBackend {
     /// [`CryptoBackend::identity_is_recipient`] (to resolve fingerprints). A token
     /// with no `.public-keys/<token>` entry is a hard error — the recipient pool is
     /// incomplete, not silently empty.
-    async fn read_recipient_armors(&self, view: &dyn RepoFileView) -> Result<Vec<String>, Error> {
-        let tokens: Vec<String> = self
-            .list_recipients(view)
-            .await?
-            .into_iter()
-            .map(|r| r.public_key)
-            .collect();
-        let mut armors: Vec<String> = Vec::with_capacity(tokens.len());
-        for token in &tokens {
+    async fn read_recipient_armors(
+        view: &dyn RepoFileView,
+        recipients: Vec<Recipient>,
+    ) -> Result<Vec<String>, Error> {
+        let mut armors = Vec::with_capacity(recipients.len());
+        for recipient in recipients {
+            let token = recipient.public_key;
             let path = format!("{GPG_PUBLIC_KEYS_DIR}/{token}");
             let bytes = view.read(&path).await.map_err(|e| {
                 if e.code == "ENTRY_NOT_FOUND" {
@@ -291,9 +301,10 @@ impl GpgBackend {
 fn parse_gpg_id(content: &str) -> Vec<Recipient> {
     content
         .lines()
+        .flat_map(|line| line.split('\r'))
         .filter_map(|line| {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
+            let line = line.split('#').next()?.trim();
+            if line.is_empty() {
                 return None;
             }
             Some(Recipient {

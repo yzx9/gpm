@@ -11,7 +11,7 @@
 //! Also provides utilities to validate that an age identity matches a known
 //! recipient.
 //!
-//! Supports both native x25519 age keys (`age1...` / `AGE-SECRET-KEY-...`)
+//! Supports native classic and hybrid age keys (`age1...` / `AGE-SECRET-KEY-...`)
 //! and SSH keys (`ssh-ed25519` / `ssh-rsa` as recipients, OpenSSH private
 //! keys as identities).
 
@@ -36,7 +36,7 @@ pub enum KeyType {
     /// Age plugin recipient (`age1<plugin>1...`, e.g. `age1yubikey1...` from
     /// age-plugin-yubikey). Encrypting to it spawns `age-plugin-<name>`.
     Plugin,
-    /// Post-quantum MLKEM768-X25519 key (age1pq1...), recognized but unsupported.
+    /// Post-quantum MLKEM768-X25519 key (`age1pq1...`).
     PostQuantum,
     /// GPG/OpenPGP key — `public_key` holds the gopass recipient id (`0x` + long
     /// key id, or a full fingerprint), resolved against `.public-keys/<id>`.
@@ -89,24 +89,25 @@ pub fn serialize_recipients(recipients: &[String]) -> Vec<u8> {
 /// - Empty (skipped)
 #[must_use]
 pub fn parse_recipients(content: &str) -> Vec<Recipient> {
+    recipient_lines(content).filter_map(Result::ok).collect()
+}
+
+/// Listing tolerates unrecognized lines; encryption must account for every one.
+pub(crate) fn recipient_lines(content: &str) -> impl Iterator<Item = Result<Recipient, Error>> {
     content
         .lines()
-        .filter_map(|line| {
-            let trimmed = line.trim();
-            if trimmed.is_empty() || trimmed.starts_with('#') {
-                return None;
-            }
-
-            // Split on first '#' to extract comment
-            let (key_part, hash_comment) = if let Some(idx) = trimmed.find('#') {
-                let (k, c) = trimmed.split_at(idx);
-                (k.trim(), Some(c[1..].trim().to_string()))
-            } else {
-                (trimmed, None)
+        .flat_map(|line| line.split('\r'))
+        .map(str::trim)
+        .enumerate()
+        .filter(|(_, line)| !line.is_empty() && !line.starts_with('#'))
+        .map(|(index, trimmed)| {
+            let (key_part, hash_comment) = match trimmed.split_once('#') {
+                Some((key, comment)) => (key.trim_end(), Some(comment.trim().to_string())),
+                None => (trimmed, None),
             };
 
             if key_part.starts_with("age1pq1") {
-                Some(Recipient {
+                Ok(Recipient {
                     public_key: key_part.to_string(),
                     comment: hash_comment,
                     key_type: KeyType::PostQuantum,
@@ -122,16 +123,20 @@ pub fn parse_recipients(content: &str) -> Vec<Recipient> {
                 } else {
                     KeyType::X25519
                 };
-                Some(Recipient {
+                Ok(Recipient {
                     public_key: key_part.to_string(),
                     comment: hash_comment,
                     key_type,
                 })
             } else {
-                parse_ssh_recipient_line(key_part, hash_comment)
+                parse_ssh_recipient_line(key_part, hash_comment).ok_or_else(|| {
+                    Error::new(
+                        ErrorCode::InvalidIdentity,
+                        format!("Invalid or unsupported recipient on line {}", index + 1),
+                    )
+                })
             }
         })
-        .collect()
 }
 
 /// True if `key` is an age plugin recipient (`age1<plugin>1...`).
@@ -157,31 +162,17 @@ pub(crate) fn is_plugin_recipient(key: &str) -> bool {
 /// The inline comment (e.g. `user@host`) is extracted if no hash comment
 /// was already found.
 fn parse_ssh_recipient_line(key_part: &str, hash_comment: Option<String>) -> Option<Recipient> {
-    let key_type = if key_part.starts_with("ssh-ed25519 ") {
-        KeyType::SshEd25519
-    } else if key_part.starts_with("ssh-rsa ") {
-        KeyType::SshRsa
-    } else {
-        return None;
+    let (algorithm, rest) = key_part.split_once(char::is_whitespace)?;
+    let key_type = match algorithm {
+        "ssh-ed25519" => KeyType::SshEd25519,
+        "ssh-rsa" => KeyType::SshRsa,
+        _ => return None,
     };
-
-    // SSH public key format: `key_type base64_data [inline_comment]`
-    // The full key portion is `key_type base64_data`.
-    // Validate by parsing with the age crate.
-    let parts: Vec<&str> = key_part.splitn(3, ' ').collect();
-    let key_type_str = parts.first()?;
-    let base64_data = parts.get(1)?;
-
-    // Full key without inline comment: "key_type base64_data"
-    let full_key = format!("{key_type_str} {base64_data}");
-
-    // Validate that the age crate can parse this recipient
-    if ssh::Recipient::from_str(&full_key).is_err() {
-        return None;
-    }
-
-    // Use inline comment if no hash comment
-    let comment = hash_comment.or_else(|| parts.get(2).map(ToString::to_string));
+    let mut fields = rest.trim_start().splitn(2, char::is_whitespace);
+    let full_key = format!("{algorithm} {}", fields.next()?);
+    #[allow(deprecated)] // Existing SSH recipients.
+    ssh::Recipient::from_str(&full_key).ok()?;
+    let comment = hash_comment.or_else(|| fields.next().map(|s| s.trim_start().to_string()));
 
     Some(Recipient {
         public_key: full_key,
@@ -192,7 +183,7 @@ fn parse_ssh_recipient_line(key_part: &str, hash_comment: Option<String>) -> Opt
 
 /// Derive the recipient (public key) from an age identity (private key).
 ///
-/// Supports both native x25519 identities (`AGE-SECRET-KEY-...`) and SSH
+/// Supports native age identities (`AGE-SECRET-KEY-...`) and SSH
 /// private keys (OpenSSH or PEM format). For encrypted SSH keys, provide
 /// the passphrase via the `passphrase` parameter.
 ///
@@ -206,10 +197,8 @@ pub fn identity_to_recipient(identity: &str, passphrase: Option<&str>) -> Result
     let trimmed = crate::identity::normalize_identity_text(identity);
 
     if trimmed.starts_with("AGE-SECRET-KEY-PQ-1") {
-        Err(Error::new(
-            ErrorCode::PostQuantumNotSupported,
-            "Post-quantum (ML-KEM-768 / X-Wing) age keys aren't supported yet",
-        ))
+        let sk = crate::identity::parse_pq_identity(trimmed.as_bytes())?;
+        Ok(sk.to_public().to_string())
     } else if trimmed.starts_with("AGE-PLUGIN-") {
         // Plugin identities are recognized but not yet supported as a decrypt
         // identity — a plugin recipient can't be derived from the identity
@@ -243,6 +232,7 @@ pub fn identity_to_recipient(identity: &str, passphrase: Option<&str>) -> Result
                 "Encrypted SSH key requires a passphrase",
             )),
             ssh::Identity::Encrypted(_) | ssh::Identity::Unencrypted(_) => {
+                #[allow(deprecated)] // Existing SSH identities.
                 let recipient = ssh::Recipient::try_from(ssh_identity).map_err(|e| {
                     Error::new(
                         ErrorCode::InvalidIdentity,
@@ -291,8 +281,7 @@ pub fn derive_ssh_recipient(identity: &str, passphrase: &str) -> Result<String, 
 
 /// Detect the key type of an identity string.
 ///
-/// Returns `KeyType::X25519` for age native keys and the appropriate SSH
-/// variant for SSH private keys.
+/// Distinguishes classic, hybrid and plugin age keys from SSH private keys.
 #[must_use]
 pub fn detect_identity_type(identity: &str) -> KeyType {
     let trimmed = identity.trim();
@@ -317,7 +306,7 @@ pub struct IdentityInfo {
     /// True if the identity requires a passphrase (encrypted SSH key).
     pub encrypted: bool,
     /// The derived public recipient when derivation needs no passphrase:
-    /// `Some` for x25519 and unencrypted SSH keys, `None` for encrypted SSH
+    /// `Some` for native age and unencrypted SSH keys, `None` for encrypted SSH
     /// (awaiting passphrase unlock). Lets setup live-match against
     /// `.age-recipients` before "Complete Setup".
     pub recipient: Option<String>,
@@ -336,13 +325,6 @@ pub fn validate_identity(identity: &str) -> Result<IdentityInfo, Error> {
     // age-keygen files include # comment lines before the key; use the bare key.
     let trimmed = crate::identity::normalize_identity_text(identity);
 
-    if trimmed.starts_with("AGE-SECRET-KEY-PQ-1") {
-        return Err(Error::new(
-            ErrorCode::PostQuantumNotSupported,
-            "Post-quantum (ML-KEM-768 / X-Wing) age keys aren't supported yet",
-        ));
-    }
-
     if trimmed.starts_with("AGE-PLUGIN-") {
         return Err(Error::new(
             ErrorCode::PluginIdentityNotSupported,
@@ -352,13 +334,10 @@ pub fn validate_identity(identity: &str) -> Result<IdentityInfo, Error> {
     }
 
     if trimmed.starts_with("AGE-SECRET-KEY-") {
-        // Validate x25519 key can be parsed
-        let sk = x25519::Identity::from_str(trimmed)
-            .map_err(|_| Error::new(ErrorCode::InvalidIdentity, "Cannot parse age identity key"))?;
         Ok(IdentityInfo {
-            key_type: KeyType::X25519,
+            key_type: detect_identity_type(trimmed),
             encrypted: false,
-            recipient: Some(sk.to_public().to_string()),
+            recipient: Some(identity_to_recipient(trimmed, None)?),
         })
     } else if trimmed.starts_with("-----BEGIN OPENSSH PRIVATE KEY-----")
         || trimmed.starts_with("-----BEGIN RSA PRIVATE KEY-----")
@@ -403,6 +382,7 @@ pub fn validate_identity(identity: &str) -> Result<IdentityInfo, Error> {
 }
 
 #[cfg(test)]
+#[allow(deprecated)] // Classic X25519 fixtures.
 mod tests {
     use age::secrecy::ExposeSecret;
     use age::x25519::Identity;
@@ -722,15 +702,9 @@ LF7kNlDznn/nyZlg==
     }
 
     #[test]
-    fn identity_to_recipient_rejects_post_quantum() {
-        let identity = "AGE-SECRET-KEY-PQ-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ";
-        let result = identity_to_recipient(identity, None);
-        assert!(result.is_err());
-        assert_eq!(
-            result.unwrap_err().code,
-            "POST_QUANTUM_NOT_SUPPORTED",
-            "PQ identity must be rejected as unsupported, not routed to the x25519 parser"
-        );
+    fn identity_to_recipient_rejects_malformed_hybrid() {
+        let err = identity_to_recipient("AGE-SECRET-KEY-PQ-1INVALID", None).unwrap_err();
+        assert_eq!(err.code, "INVALID_IDENTITY");
     }
 
     #[test]
@@ -795,15 +769,17 @@ LF7kNlDznn/nyZlg==
     }
 
     #[test]
-    fn validate_identity_rejects_post_quantum() {
-        let identity = "AGE-SECRET-KEY-PQ-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ";
-        let result = validate_identity(identity);
-        assert!(result.is_err());
-        assert_eq!(
-            result.unwrap_err().code,
-            "POST_QUANTUM_NOT_SUPPORTED",
-            "PQ identity must be rejected as unsupported, not routed to the x25519 parser"
+    fn validate_hybrid_age_keygen_file() {
+        let key = crate::crypto::generate_pq_age_identity();
+        let file = format!(
+            "# public key: {}\n{}\n",
+            key.recipient,
+            key.identity.as_str()
         );
+        let info = validate_identity(&file).unwrap();
+        assert_eq!(info.key_type, KeyType::PostQuantum);
+        assert_eq!(info.recipient, Some(key.recipient));
+        assert!(!info.encrypted);
     }
 
     #[test]

@@ -1,14 +1,13 @@
 ---
 pm: Zexin Yuan
 created: 2026-07-15
-revision: 1
+revision: 2
 scope: age
 ---
 
 # 003 — age Encryption
 
-> Status: Partial · Last verified: 2026-07-28 · Related: A001 Core shipped; hardware-key decryption
-> and post-quantum (PQ) decryption not yet done.
+> Status: Partial · Last verified: 2026-12-26 · Related: A001. Hardware-key decryption is pending.
 
 ## 1. Introduction
 
@@ -26,8 +25,8 @@ the master key from being extracted.
 - **Jordan** is on age by default — the identity is their age identity, or an SSH private key they
   already keep in their dotfiles; after entering the passphrase once, they switch to fingerprint
   unlock. They very much want to decrypt with a YubiKey, so the key never leaves the hardware (in
-  flight). When they hit a post-quantum (PQ) or plugin-type key, what they want is for gpm to
-  recognize it and tell them plainly "not supported yet," not to masquerade it as a parse error.
+  flight). They can use a post-quantum (PQ) age identity across gopass and gpm. For unsupported
+  plugin identities they want a clear explanation, not a parse error.
 - **Casey** never sees age — at vault setup they set a passphrase, and from then on it's fingerprint
   unlock. They won't engage with identities, let alone hardware keys.
 
@@ -41,13 +40,14 @@ the master key from being extracted.
 
 ### Functionality
 
-- age / SSH-private-key decryption + passphrase protection (shipped); encrypting to plugin keys
-  (shipped, desktop); recognizing PQ / plugin keys (shipped); decrypting with a hardware / plugin
-  identity (not done).
+- Generate or import native age keys (classic X25519 or hybrid ML-KEM-768 + X25519), protect them
+  with a passphrase, and read and write entries. SSH keys remain supported.
+- Encrypt to plugin recipients on desktop; recognize but do not decrypt with plugin identities.
 
 ### Compatibility
 
-- age format, compatible with gopass; recognizes common plugin keys like YubiKey.
+- Classic age stays the default for older clients. Hybrid keys require PQ support on every client.
+  Do not mix classic and PQ recipients on writes or automatically migrate existing stores.
 
 ### Interactive
 
@@ -56,7 +56,7 @@ the master key from being extracted.
 ### Adaptive
 
 - Plugin keys need a subprocess that runs on desktop but can't run on Android — so there it surfaces
-  a clear error; full PQ decryption is gated upstream.
+  a clear error. Native hybrid keys need no plugin.
 
 ### Security
 
@@ -70,10 +70,8 @@ See <./security.md>.
 ## 5. Open Questions & Key Decisions
 
 - How to settle the abstraction for hardware-key identities.
-- PQ route: wait for native upstream support, or implement it ourselves.
 
 ## 6. Roadmap
 
-- **Shipped:** age / SSH decryption, passphrase + biometrics, encrypting to plugin keys, recognizing
-  PQ / plugin keys.
-- **Next:** plugin-identity decryption, native Android YubiKey. **Blocked:** full PQ decryption.
+- **Shipped:** classic and hybrid age, SSH decryption, passphrase + biometrics, plugin recipients.
+- **Next:** plugin-identity decryption, native Android YubiKey.

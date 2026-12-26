@@ -107,7 +107,7 @@ impl Store {
     /// Check if the stored identity requires a passphrase.
     ///
     /// Returns true for age-encrypted identities, passphrase-protected SSH keys,
-    /// and S2K-protected GPG keys. Returns false for plaintext x25519 keys and
+    /// and S2K-protected GPG keys. Returns false for plaintext native age keys and
     /// unprotected SSH/GPG keys. Fails closed (returns true) if the crypto
     /// backend isn't resolved, so the app prompts rather than skips.
     pub async fn is_identity_encrypted(&self) -> bool {
@@ -151,7 +151,7 @@ impl Store {
     /// Check if the identity cache is populated (identity is unlocked).
     ///
     /// `unlock()` populates `cached_identity` for every encrypted identity type
-    /// — the decrypted x25519 key (age) or the unencrypted SSH PEM (SSH) — so
+    /// — the decrypted native key (age) or the unencrypted SSH PEM (SSH) — so
     /// this is the sole unlock signal. The raw passphrase is not cached.
     /// Plaintext identities are never `unlock()`-ed, so they report `false`
     /// (they decrypt straight from disk).
@@ -285,7 +285,7 @@ impl Store {
     /// Save the age identity.
     ///
     /// The single `passphrase` is used differently based on identity type:
-    /// - **x25519**: optionally encrypts the identity at rest (like `age -p`).
+    /// - **Native age**: optionally encrypts the identity at rest (like `age -p`).
     ///   `None` stores it in plaintext.
     /// - **SSH key**: decrypts the SSH private key for recipient derivation
     ///   (required if the key is passphrase-protected). SSH keys are stored
@@ -341,7 +341,7 @@ impl Store {
             self.assert_no_conflicting_secrets(kind, &repo_path).await?;
 
             // Membership gate on a TRANSIENT backend (shared with the setup pick
-            // step's preview probe via [`Self::probe_membership`]). x25519/GPG
+            // step's preview probe via [`Self::probe_membership`]). age/GPG
             // derive their recipient from public-packet data (no passphrase);
             // only an encrypted SSH key needs its passphrase. `None` (no
             // recipients to match against) and `Some(true)` pass; `Some(false)`
@@ -362,7 +362,7 @@ impl Store {
             }
         }
 
-        // Only native x25519 keys support optional seal encryption; SSH and GPG
+        // Only native age keys support optional seal encryption; SSH and GPG
         // keys are stored as-is (they rely on their own native passphrase
         // protection), matching age's design. GPG must NOT get an age-encryption
         // layer here — that would scrypt-encrypt the S2K armor and brick the
@@ -511,10 +511,11 @@ impl Store {
         // Load from disk
         let raw_bytes = self.config.load_identity().await?;
 
-        if matches!(
-            classify_identity(&raw_bytes),
-            IdentityType::AgeEncrypted | IdentityType::PgpSecretKey
-        ) {
+        let kind = classify_identity(&raw_bytes);
+        if kind == IdentityType::AgeEncrypted
+            || (kind == IdentityType::PgpSecretKey
+                && GpgBackend.identity_requires_passphrase(&raw_bytes))
+        {
             return Err(Error::new(
                 ErrorCode::IdentityEncrypted,
                 "Identity is encrypted — unlock with passphrase first",
@@ -528,7 +529,7 @@ impl Store {
     ///
     /// Encrypts the current identity file in place. Rejects empty passphrase.
     ///
-    /// Only native x25519 keys support seal encryption; SSH keys are
+    /// Only native age keys support seal encryption; SSH keys are
     /// rejected (they rely on their own native passphrase protection).
     ///
     /// # Errors

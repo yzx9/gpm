@@ -58,6 +58,7 @@ const sshPassphrase = ref("");
 
 const generating = ref(false);
 const loading = ref(false);
+const pushOnly = ref(false);
 const error = ref("");
 
 const emit = defineEmits<{ done: [] }>();
@@ -66,7 +67,7 @@ const isSshUrl = computed(() => isSshRepoUrl(repoUrl.value));
 // Ack is only required when an age seal passphrase has actually been typed
 // (empty optional = plaintext = no lockout risk).
 const ackRequired = computed(
-  () => identityKind.value === "age" && !!passphrase.value && !ackAge.value,
+  () => identityKind.value !== "ssh" && !!passphrase.value && !ackAge.value,
 );
 // Invalidate the ack when the typed passphrase changes — each distinct
 // committed value gets its own acknowledgment. selectKind() still resets it
@@ -80,6 +81,7 @@ watch(passphrase, () => {
 // parameter resolves to CreateIdentityKind (not string).
 const IDENTITY_KIND_OPTIONS = computed<{ label: string; value: CreateIdentityKind }[]>(() => [
   { label: t("setup.create.tabAge"), value: "age" },
+  { label: t("setup.create.tabPq"), value: "pq" },
   { label: t("setup.create.tabSsh"), value: "ssh" },
 ]);
 
@@ -105,21 +107,16 @@ onUnmounted(() => {
   clearPendingIdentity().catch(() => {});
 });
 
-// Wipe the typed seal/SSH passphrase, the snapshot used at complete, and the
-// optional git credentials on browser back and on unmount. The generated secret
-// identity itself never enters the WebView (only the public recipient does, which
-// is left out of the wipe). No lock wiring: no identity exists during setup.
-useWipeOnLeave(
-  () => {
-    passphrase.value = "";
-    mintedSshPassphrase.value = null;
-    pat.value = "";
-    sshKey.value = "";
-    sshPassphrase.value = "";
-    pf.value?.reset();
-  },
-  { lock: false },
-);
+function wipeCredentials() {
+  passphrase.value = "";
+  mintedSshPassphrase.value = null;
+  pat.value = "";
+  sshKey.value = "";
+  sshPassphrase.value = "";
+  pf.value?.reset();
+}
+
+useWipeOnLeave(wipeCredentials, { lock: false });
 
 async function generate() {
   error.value = "";
@@ -144,7 +141,7 @@ async function generate() {
       mintedSshPassphrase.value = passphrase.value || null;
       recipient.value = await generateIdentity("ssh", mintedSshPassphrase.value);
     } else {
-      recipient.value = await generateIdentity("age", null);
+      recipient.value = await generateIdentity(identityKind.value, null);
     }
   } catch (e) {
     const appError = e as AppError;
@@ -182,6 +179,7 @@ function validate(): string | null {
 }
 
 async function onCreate() {
+  if (loading.value || generating.value || pushOnly.value) return;
   error.value = "";
   const validationError = validate();
   if (validationError) {
@@ -224,27 +222,37 @@ async function onCreate() {
       await completeSetupFromFile(sealPassphrase);
     }
 
-    if (hasRemote) {
-      // First push — or, after a prior push failure, the retry. The store is
-      // fully created + configured locally; a failed push blocks navigation so
-      // the user sees it rather than silently believing the store synced.
-      try {
-        await pushRepo(await resolveActiveRepoId());
-      } catch (e) {
-        const pushError = e as AppError;
-        error.value =
-          (pushError?.message || t("setup.create.err.errPush")) +
-          t("setup.create.err.errPushSuffix");
-        console.warn("[setup] push failed", e);
-        return;
-      }
+    if (!hasRemote) {
+      emit("done");
+      return;
     }
-
-    emit("done");
   } catch (e) {
     const appError = e as AppError;
     error.value = appError?.message || t("setup.create.err.errCreate");
     console.warn("[setup] create failed", e);
+    return;
+  } finally {
+    loading.value = false;
+  }
+
+  await onPush();
+}
+
+async function onPush() {
+  if (loading.value) return;
+  loading.value = true;
+  error.value = "";
+  try {
+    await pushRepo(await resolveActiveRepoId());
+    emit("done");
+  } catch (e) {
+    // The identity and remote are durable. A retry must use only the saved store.
+    pushOnly.value = true;
+    wipeCredentials();
+    const pushError = e as AppError;
+    error.value =
+      (pushError?.message || t("setup.create.err.errPush")) + t("setup.create.err.errPushSuffix");
+    console.warn("[setup] push failed", e);
   } finally {
     loading.value = false;
   }
@@ -252,7 +260,17 @@ async function onCreate() {
 </script>
 
 <template>
-  <form @submit.prevent="onCreate" class="flex flex-col gap-4">
+  <form v-if="pushOnly" @submit.prevent="onPush" class="flex flex-col gap-4">
+    <BaseAlert v-if="error" variant="danger">{{ error }}</BaseAlert>
+    <p class="text-sm text-muted">{{ t("setup.create.retryPushHint") }}</p>
+    <BaseButton variant="primary" type="submit" :loading="loading">
+      {{ t("setup.create.retryPush") }}
+    </BaseButton>
+    <BaseButton :disabled="loading" @click="emit('done')">
+      {{ t("common.button.cancel") }}
+    </BaseButton>
+  </form>
+  <form v-else @submit.prevent="onCreate" class="flex flex-col gap-4">
     <h2 class="text-lg font-semibold">{{ t("setup.create.heading") }}</h2>
     <p class="text-xs text-muted">{{ t("setup.create.intro") }}</p>
     <p class="text-xs text-muted">{{ t("common.setup.introAppKey") }}</p>
@@ -267,6 +285,9 @@ async function onCreate() {
         :options="IDENTITY_KIND_OPTIONS"
         @change="selectKind"
       />
+      <small v-if="identityKind === 'pq'" class="text-xs text-muted">{{
+        t("setup.create.pqHelp")
+      }}</small>
     </div>
 
     <!-- Passphrase (applied at generate for SSH, seal for age) -->
@@ -291,7 +312,7 @@ async function onCreate() {
     <!-- age seal: forced unrecoverable ack (only once a passphrase is
          typed; empty = plaintext = no lockout risk). SSH key-gen is out of
          scope — its passphrase uses SSH's own native protection. -->
-    <PassphraseUnrecoverableAck v-if="identityKind === 'age' && passphrase" v-model="ackAge" />
+    <PassphraseUnrecoverableAck v-if="identityKind !== 'ssh' && passphrase" v-model="ackAge" />
 
     <!-- Generate -->
     <BaseButton variant="secondary" :loading="generating" :disabled="loading" @click="generate">

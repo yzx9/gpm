@@ -52,6 +52,7 @@ const isSshUrl = computed(() => isSshRepoUrl(repoUrl.value));
 // Drop any staged identity if the user leaves without completing (no-op after a
 // successful complete_setup_from_file, which consumes it).
 onUnmounted(() => {
+  pickedFile.value = null;
   clearPendingIdentity().catch(() => {});
 });
 
@@ -77,7 +78,7 @@ async function onPickFile() {
     // Only a GPG key is meaningful here; a non-GPG pick is a mismatch.
     if (info.key_type !== "gpg") {
       error.value = t("setup.createGpg.err.errImport");
-      pickedFile.value = null;
+      removeFile();
       return;
     }
     pickedFile.value = info;
@@ -95,29 +96,29 @@ async function onPickFile() {
 }
 
 async function onVerify() {
-  if (!passphrase.value) return;
+  const file = pickedFile.value;
+  if (!file || !passphrase.value || verifying.value) return;
   verifying.value = true;
   error.value = "";
   try {
     await verifyPickedIdentity(passphrase.value);
-    gpgVerified.value = true;
+    if (pickedFile.value === file) gpgVerified.value = true;
   } catch (e) {
+    if (pickedFile.value !== file) return;
     const appError = e as AppError;
     // The backend abandoned the file on failure — drop it so it can't be saved.
     error.value =
       appError?.code === "WRONG_PASSPHRASE"
         ? t("setup.identity.err.errWrongPassFile")
         : appError?.message || t("setup.identity.err.errVerifyFailed");
-    pickedFile.value = null;
-    gpgVerified.value = false;
-    passphrase.value = "";
-    clearPendingIdentity().catch(() => {});
+    removeFile();
   } finally {
-    verifying.value = false;
+    if (pickedFile.value === file) verifying.value = false;
   }
 }
 
 function removeFile() {
+  verifying.value = false;
   pickedFile.value = null;
   gpgVerified.value = false;
   passphrase.value = "";

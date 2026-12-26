@@ -41,6 +41,7 @@ describe("classifyIdentity", () => {
 describe("isValidIdentity", () => {
   it("accepts native x25519", () => {
     expect(isValidIdentity("AGE-SECRET-KEY-1TEST123")).toBe(true);
+    expect(isValidIdentity("AGE-SECRET-KEY-PQ-1TEST123")).toBe(true);
   });
 
   it("accepts an armored PGP secret key (mirrors Rust validate_identity_format)", () => {

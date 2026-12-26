@@ -2138,7 +2138,7 @@ mod tests {
         params
             .build()
             .expect("build key params")
-            .generate(rand::thread_rng())
+            .generate(&mut rand::rng())
             .expect("generate key")
     }
 
@@ -2158,7 +2158,7 @@ mod tests {
             .commit_create_buffer(sig, sig, msg, &tree, &[&parent_commit])
             .expect("commit_create_buffer");
         let detached = DetachedSignature::sign_binary_data(
-            rand::thread_rng(),
+            &mut rand::rng(),
             &secret.primary_key,
             &Password::empty(),
             HashAlgorithm::Sha512,

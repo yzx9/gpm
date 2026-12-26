@@ -11,8 +11,8 @@ age-only.
   interoperate with `gopass`, [it's a bug](https://github.com/yzx9/gpm/issues).
 - **age and GPG/OpenPGP, both first-class.** Existing Android clients are GPG-only; gpm also opens
   age-encrypted gopass stores — age is gopass's modern alternative to GPG. Full list, read, write,
-  and sync for both backends (native x25519, SSH, age-plugin recipients; and GPG/OpenPGP). New
-  stores are age-only; existing GPG stores are opened as-is. No system `gpg` required.
+  and sync for both backends (classic and post-quantum age, SSH, age-plugin recipients; and
+  GPG/OpenPGP). No system `gpg` required.
 - **A modern Android client for gopass.** Tauri v2 + Rust — biometric unlock, on-device encryption
   via the Android Keystore, and a native feel. No Termux, no CLI.
 - **Private by design.** No cloud, no analytics, no accounts. Secrets sync over **git to a repo you
@@ -42,7 +42,7 @@ See [SECURITY.md](docs/SECURITY.md) for the full threat model.
 - Browse a secret's past revisions and recover an old value
 - Sync over git (fast-forward only), with optional auto-sync on every save and a per-entry
   keep-yours / keep-theirs resolve on collision
-- Generate ed25519 SSH keys on-device, or import existing age / SSH / GPG keys
+- Generate classic or hybrid age keys and ed25519 SSH keys, or import existing age / SSH / GPG keys
 - Android: biometric unlock, screen-capture protection, background sync
 
 ## Contribution
