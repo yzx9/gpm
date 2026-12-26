@@ -94,6 +94,7 @@ let reqId = 0; // monotonic; bumped per fetch so stale page responses are droppe
 const loading = ref(false);
 const pulling = ref(false);
 const error = ref("");
+const syncError = ref("");
 const pullResult = ref("");
 const pullProgressText = ref("");
 const pullProgressPercent = ref(0);
@@ -227,7 +228,7 @@ function loadMore() {
 }
 
 function retry() {
-  void fetchPage("", 0, true);
+  void fetchPage(search.value.trim(), 0, true);
 }
 
 // App-Lock recovery: with the seal gate on, the cold-start list fetch fails
@@ -332,16 +333,17 @@ async function onSyncOutcome(outcome: SyncOutcome) {
 }
 
 async function syncRepo() {
+  if (pulling.value) return;
   console.info("[sync] pull");
   pulling.value = true;
   pullResult.value = "";
-  error.value = "";
+  syncError.value = "";
   auditIssues.value = null;
   blockIssues.value = null;
   pullProgressText.value = "Syncing…";
   pullProgressPercent.value = 0;
-  pullProgressUnlisten ??= await subscribeGitProgress(onPullProgress);
   try {
+    pullProgressUnlisten ??= await subscribeGitProgress(onPullProgress);
     const repoId = await activeRepo.currentId();
     const result = await syncRepoCmd(repoId);
     if (result.kind === "diverged") {
@@ -381,7 +383,7 @@ async function syncRepo() {
         pullResult.value = "";
       }, 3000);
     } else {
-      error.value = appError?.message || t("entries.syncFailed");
+      syncError.value = appError?.message || t("entries.syncFailed");
       console.error("[entry-list] sync failed", e);
     }
   } finally {
@@ -677,6 +679,12 @@ defineExpose({ syncRepo });
     <BaseAlert v-if="error" variant="danger" class="flex justify-between items-center mb-3">
       {{ error }}
       <BaseButton variant="link" size="xs" tone="danger" @click="retry">
+        {{ t("entries.retry") }}
+      </BaseButton>
+    </BaseAlert>
+    <BaseAlert v-if="syncError" variant="danger" class="flex justify-between items-center mb-3">
+      {{ syncError }}
+      <BaseButton variant="link" size="xs" tone="danger" @click="syncRepo">
         {{ t("entries.retry") }}
       </BaseButton>
     </BaseAlert>

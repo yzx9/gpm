@@ -653,6 +653,23 @@ describe("EntryListPage", () => {
   });
 
   describe("syncRepo", () => {
+    it("retries a failed sync without discarding the search filter", async () => {
+      const wrapper = mountPage();
+      await flushPromises();
+      when("search_entries", page([sampleEntries[0]!]));
+      await wrapper.get('input[type="search"]').setValue("github");
+      await vi.advanceTimersByTimeAsync(150);
+      reject("sync_repo", { message: "offline" });
+      await (wrapper.vm as unknown as { syncRepo: () => Promise<void> }).syncRepo();
+      expect(wrapper.get('[role="alert"]').text()).toContain("offline");
+      when("sync_repo", defaults.sync_repo);
+      await wrapper.get('[role="alert"] button').trigger("click");
+      await flushPromises();
+      expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "sync_repo")).toHaveLength(2);
+      expect(wrapper.findAll("li")).toHaveLength(1);
+      expect(wrapper.get("li").text()).toBe("github-token");
+    });
+
     it("shows 'Already up to date' when no changes", async () => {
       when("sync_repo", {
         kind: "fast_forwarded",
