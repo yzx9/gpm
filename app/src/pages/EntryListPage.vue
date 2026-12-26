@@ -61,7 +61,8 @@ import {
   Settings,
   X,
 } from "@lucide/vue";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { defaultRangeExtractor, useWindowVirtualizer, type Range } from "@tanstack/vue-virtual";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 
@@ -79,7 +80,7 @@ const { signatureLabel } = useCommitSignature();
 // and `hasMore` drive the "Load more" affordance. `search` decides whether a
 // fetch hits the search or list command (empty query == browse).
 const PAGE_SIZE = 50;
-const displayedEntries = ref<Entry[]>([]);
+const displayedEntries = shallowRef<Entry[]>([]);
 const total = ref(0);
 const hasMore = ref(false);
 // True once the first page has been applied — "the list state is known", even if
@@ -89,8 +90,10 @@ const hasMore = ref(false);
 const hasFetchedOnce = ref(false);
 const activeQuery = ref(""); // the query the currently-displayed pages belong to
 const search = ref("");
+const searchBox = ref<HTMLElement | null>(null);
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
-let reqId = 0; // monotonic; bumped per fetch so stale page responses are dropped
+let disposed = false;
+let reqId = 0; // invalidate on input, even before the next debounced fetch starts
 const loading = ref(false);
 const pulling = ref(false);
 const error = ref("");
@@ -104,6 +107,107 @@ let syncOutcomeUnlisten: UnlistenFn | null = null;
 const lastSyncTime = ref<number | null>(null);
 const now = ref(Date.now());
 let tickTimer: ReturnType<typeof setInterval> | null = null;
+
+// Keep the first row as a size sample and the focused row's Tab targets mounted.
+const list = ref<HTMLUListElement | null>(null);
+const listTop = ref(0);
+const firstRow = ref<HTMLElement | null>(null);
+const focusTarget = shallowRef<Entry | "loadMore" | null>(null);
+const focusedIndex = computed(() => {
+  const target = focusTarget.value;
+  if (!target) return -1;
+  if (target === "loadMore") return displayedEntries.value.length - 1;
+  return displayedEntries.value.findIndex((entry) => entry.path === target.path);
+});
+
+function captureFirst(el: unknown) {
+  firstRow.value = el instanceof HTMLElement ? el : null;
+}
+
+function onEntryBlur(event: FocusEvent) {
+  // The browser fires blur before focus. Don't unmount the next Tab target in between.
+  if (event.relatedTarget instanceof Node && list.value?.contains(event.relatedTarget)) return;
+  focusTarget.value = null;
+}
+
+let rowHeight = 50;
+const virtualizer = useWindowVirtualizer(
+  computed(() => {
+    const focused = focusedIndex.value;
+    return {
+      count: displayedEntries.value.length,
+      estimateSize: () => rowHeight,
+      scrollMargin: listTop.value,
+      overscan: 10,
+      rangeExtractor(range: Range) {
+        const indices = new Set(defaultRangeExtractor(range));
+        indices.add(0);
+        if (focused >= 0) {
+          for (const i of [focused - 1, focused, focused + 1]) {
+            if (i >= 0 && i < range.count) indices.add(i);
+          }
+        }
+        return [...indices].sort((a, b) => a - b);
+      },
+    };
+  }),
+);
+const visibleEntries = computed(() =>
+  virtualizer.value.getVirtualItems().map(({ index, start }) => ({
+    entry: displayedEntries.value[index]!,
+    index,
+    top: start - listTop.value,
+  })),
+);
+
+// Single-line rows share a pitch, including the gap. Remeasure on font/breakpoint
+// changes and when sync banners above the list shift its document offset.
+watch(
+  [list, firstRow],
+  ([ul, first], _, onCleanup) => {
+    if (!ul || !first) return;
+    const measure = () => {
+      const y = window.scrollY;
+      const offset = y - listTop.value;
+      listTop.value = ul.getBoundingClientRect().top + y;
+      const height = first.getBoundingClientRect().height;
+      if (!height || height === rowHeight) return;
+
+      // Keep the same first visible entry and intra-row offset after a rotation.
+      const index = Math.floor(offset / rowHeight);
+      const within = Math.min(offset - index * rowHeight, height - 1);
+      rowHeight = height;
+      virtualizer.value.measure();
+      if (index > 0 && index < displayedEntries.value.length) {
+        nextTick(() => {
+          if (firstRow.value === first && !disposed) {
+            window.scrollTo(0, listTop.value + index * height + within);
+          }
+        });
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      onCleanup(() => window.removeEventListener("resize", measure));
+      return;
+    }
+    // Updating the list height also resizes its parent. Defer that write out of delivery.
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    });
+    observer.observe(first, { box: "border-box" });
+    observer.observe(ul.parentElement!);
+    observer.observe(document.body); // in-flow notifications above the page
+    onCleanup(() => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    });
+  },
+  { flush: "post" },
+);
 
 // ── Infinite-scroll sentinel ────────────────────────────────────────────
 const sentinel = ref<HTMLElement | null>(null);
@@ -186,16 +290,25 @@ const remaining = computed(() => Math.max(0, total.value - displayedEntries.valu
 // On a search page-0 failure we fall back to browse page 0 + toast (never a
 // misleading "No matches"); on a browse page-0 failure we surface the retry
 // box; a load-more failure just toasts and keeps what's already loaded.
-async function fetchPage(q: string, offset: number, replace: boolean) {
+async function fetchPage(q: string, offset: number, replace: boolean): Promise<void> {
+  if (disposed) return;
   const myId = ++reqId;
   loading.value = true;
   try {
     const searching = q.trim().length > 0;
     const repoId = await activeRepo.currentId();
+    if (myId !== reqId) return;
     const page = searching
       ? await searchEntries(repoId, q, offset, PAGE_SIZE)
       : await listEntries(repoId, offset, PAGE_SIZE);
     if (myId !== reqId) return; // superseded by a newer query/reset/pull
+    // A sync between pages invalidates offsets into the previous result set.
+    if (!replace && page.total !== total.value) return fetchPage(q, 0, true);
+    if (replace && q !== activeQuery.value && window.scrollY > 0 && searchBox.value) {
+      const box = searchBox.value.getBoundingClientRect();
+      const top = box.bottom + window.scrollY > window.innerHeight ? box.top + window.scrollY : 0;
+      window.scrollTo(0, top);
+    }
     displayedEntries.value = replace ? page.entries : displayedEntries.value.concat(page.entries);
     total.value = page.total;
     hasMore.value = page.has_more;
@@ -266,6 +379,8 @@ watch(appLocked, (locked, prev) => {
 // Debounced fuzzy search (150 ms). Clearing the query drops straight back to
 // browse page 0; typing re-fetches page 0 of the new query once the user pauses.
 watch(search, (q) => {
+  reqId++;
+  loading.value = true;
   if (searchTimer) {
     clearTimeout(searchTimer);
     searchTimer = null;
@@ -317,6 +432,7 @@ async function cancelSync() {
  *  outcome listener (RFC R060 Tier 1) so the post-sync refresh stays in one
  *  place — a DRY seam between the two sync entry points. */
 async function refreshAfterSync() {
+  if (disposed) return;
   await fetchPage(search.value.trim(), 0, true);
   lastSyncTime.value = Date.now();
   await loadAuthState();
@@ -333,7 +449,7 @@ async function onSyncOutcome(outcome: SyncOutcome) {
 }
 
 async function syncRepo() {
-  if (pulling.value) return;
+  if (disposed || pulling.value) return;
   console.info("[sync] pull");
   pulling.value = true;
   pullResult.value = "";
@@ -344,8 +460,11 @@ async function syncRepo() {
   pullProgressPercent.value = 0;
   try {
     pullProgressUnlisten ??= await subscribeGitProgress(onPullProgress);
+    if (disposed) return;
     const repoId = await activeRepo.currentId();
+    if (disposed) return;
     const result = await syncRepoCmd(repoId);
+    if (disposed) return;
     if (result.kind === "diverged") {
       // Surface the divergence for resolution instead of erroring.
       divergence.value = result;
@@ -532,7 +651,8 @@ onMounted(() => {
   // Foreground-sync outcome (RFC R060 Tier 1): refresh the list when a cold-start
   // / resume sync fast-forwards. Fire-and-forget the async subscribe.
   void subscribeSyncOutcome(onSyncOutcome).then((u) => {
-    syncOutcomeUnlisten = u;
+    if (disposed) u();
+    else syncOutcomeUnlisten = u;
   });
   tickTimer = setInterval(() => {
     now.value = Date.now();
@@ -554,6 +674,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  disposed = true;
   pullProgressUnlisten?.();
   pullProgressUnlisten = null;
   syncOutcomeUnlisten?.();
@@ -667,7 +788,7 @@ defineExpose({ syncRepo });
       {{ t("entries.lastSynced", { time: lastSyncLabel }) }}
     </div>
 
-    <div class="mb-4">
+    <div ref="searchBox" class="mb-4">
       <BaseInput
         v-model="search"
         type="search"
@@ -713,13 +834,29 @@ defineExpose({ syncRepo });
       </template>
     </div>
 
-    <ul v-else class="list-none flex flex-col gap-0.5" role="list">
-      <li v-for="entry in displayedEntries" :key="entry.path">
+    <ul
+      v-else
+      ref="list"
+      class="relative list-none"
+      role="list"
+      :style="{ height: `${virtualizer.getTotalSize()}px` }"
+    >
+      <li
+        v-for="{ entry, index, top } in visibleEntries"
+        :key="entry.path"
+        :ref="index === 0 ? captureFirst : undefined"
+        class="absolute inset-x-0 pb-0.5"
+        :style="{ top: `${top}px` }"
+        :aria-posinset="index + 1"
+        :aria-setsize="total"
+      >
         <div
           class="flex items-center gap-2 p-[0.6rem_0.75rem] md:p-[0.8rem_1rem] bg-surface rounded-md transition-colors duration-150 min-h-12 hover:bg-hover cursor-pointer active:bg-hover"
           tabindex="0"
           role="button"
           :aria-label="t('entries.openEntry', { name: entry.name })"
+          @focus="focusTarget = entry"
+          @blur="onEntryBlur"
           @click="openEntry(entry)"
           @keydown.enter="openEntry(entry)"
           @keydown.space.prevent="openEntry(entry)"
@@ -741,6 +878,8 @@ defineExpose({ syncRepo });
         :loading="loading"
         :disabled="loading"
         :aria-label="t('entries.loadMoreAria')"
+        @focus="focusTarget = 'loadMore'"
+        @blur="onEntryBlur"
         @click="loadMore"
       >
         {{ loading ? t("entries.loadMoreLoading") : t("entries.loadMore", { count: remaining }) }}

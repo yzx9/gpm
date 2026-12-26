@@ -6,7 +6,7 @@ import type { Entry, EntryPage } from "@/api";
 import { mountWithApp } from "@/test/appTestUtils";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { flushPromises } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import EntryListPage from "./EntryListPage.vue";
 
@@ -65,6 +65,14 @@ const defaults: Record<string, unknown> = {
   },
 };
 
+enableAutoUnmount(afterEach);
+
+async function scrollWindow(y: number) {
+  vi.stubGlobal("scrollY", y);
+  window.dispatchEvent(new Event("scroll"));
+  await flushPromises();
+}
+
 describe("EntryListPage", () => {
   // Per-command overrides: value to resolve, or `{ reject: payload }` to reject.
   const overrides: Record<string, { value?: unknown; reject?: unknown }> = {};
@@ -80,6 +88,7 @@ describe("EntryListPage", () => {
     vi.clearAllMocks();
     for (const k of Object.keys(overrides)) delete overrides[k];
     vi.useFakeTimers();
+    vi.stubGlobal("scrollTo", vi.fn()); // jsdom has no window scrolling
     vi.mocked(invoke).mockImplementation((cmd: string) => {
       if (cmd in overrides) {
         const o = overrides[cmd];
@@ -91,6 +100,7 @@ describe("EntryListPage", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.useRealTimers();
   });
 
@@ -492,6 +502,25 @@ describe("EntryListPage", () => {
       expect(wrapper.text()).toContain("No matches");
     });
 
+    it("drops an old response during the next debounce without scrolling", async () => {
+      const wrapper = mountPage();
+      await flushPromises();
+      const input = wrapper.get('input[type="search"]');
+      await input.setValue("a");
+      await vi.advanceTimersByTimeAsync(150);
+      await scrollWindow(100);
+      vi.mocked(window.scrollTo).mockClear();
+      let resolve!: (value: EntryPage) => void;
+      when("search_entries", new Promise<EntryPage>((done) => (resolve = done)));
+      await input.setValue("ab");
+      await vi.advanceTimersByTimeAsync(150);
+      await input.setValue("a");
+      resolve(page([{ path: "stale.age", name: "stale" }]));
+      await flushPromises();
+      expect(wrapper.text()).not.toContain("stale");
+      expect(window.scrollTo).not.toHaveBeenCalled();
+    });
+
     it("only the latest query is searched when typing fast (debounce coalescing)", async () => {
       when("list_entries", page(sampleEntries));
       when("search_entries", page([{ path: "github.com/token.age", name: "github-token" }]));
@@ -582,14 +611,115 @@ describe("EntryListPage", () => {
       await more.trigger("click");
       await flushPromises();
 
-      expect(wrapper.text()).toContain("e0"); // page 0 retained (appended, not replaced)
-      expect(wrapper.text()).toContain("e50"); // page 1 appended
+      expect(wrapper.text()).not.toContain("e50"); // loaded, but still off screen
+      await scrollWindow(1800);
+      const last = wrapper.get('li[aria-posinset="51"]');
+      expect(last.text()).toBe("e50");
+      expect(last.attributes("aria-setsize")).toBe("51");
+      await scrollWindow(0);
+      expect(wrapper.get('li[aria-posinset="2"]').text()).toBe("e1");
       expect(invoke).toHaveBeenCalledWith("list_entries", {
         repoId: "test-repo",
         offset: 50,
         limit: 50,
       });
       expect(findLoadMore(wrapper).exists()).toBe(false); // exhausted → button gone
+    });
+
+    it("measures a late first row and preserves the visible row when the pitch changes", async () => {
+      vi.stubGlobal("innerHeight", 0);
+      let resize!: () => void;
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(private callback: () => void) {}
+          observe(el: Element) {
+            if (el.tagName === "LI") resize = this.callback;
+          }
+          disconnect() {}
+        },
+      );
+      const entries = Array.from({ length: 50 }, (_, i) => ({ path: `e${i}.age`, name: `e${i}` }));
+      when("list_entries", page(entries));
+      const wrapper = mountPage();
+      await flushPromises();
+      expect(wrapper.find("li").exists()).toBe(false);
+      vi.stubGlobal("innerHeight", 600);
+      window.dispatchEvent(new Event("resize"));
+      await flushPromises();
+      await scrollWindow(1210);
+      const ul = wrapper.get("ul").element;
+      vi.spyOn(ul, "getBoundingClientRect").mockReturnValue(new DOMRect(0, -1110, 400, 2500));
+      vi.spyOn(wrapper.get("li").element, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, -1110, 400, 60),
+      );
+      resize();
+      await vi.advanceTimersByTimeAsync(20);
+      expect(ul.style.height).toBe("3000px");
+      // Row 24 + 10px, now below a 100px header.
+      expect(window.scrollTo).toHaveBeenCalledWith(0, 1550);
+    });
+
+    it("restarts at offset zero if the store shrinks between pages", async () => {
+      when("list_entries", page(sampleEntries, { hasMore: true, total: 4 }));
+      const wrapper = mountPage();
+      await flushPromises();
+      vi.mocked(invoke).mockResolvedValueOnce(page([], { total: 1 }));
+      when("list_entries", page([sampleEntries[2]!]));
+      await findLoadMore(wrapper).trigger("click");
+      await flushPromises();
+      expect(invoke).toHaveBeenLastCalledWith("list_entries", {
+        repoId: "test-repo",
+        offset: 0,
+        limit: 50,
+      });
+      expect(wrapper.findAll("li")).toHaveLength(1);
+      expect(wrapper.get('li[aria-setsize="1"][aria-posinset="1"]').text()).toBe("prod-server");
+    });
+
+    it("keeps the last loaded row available for Shift+Tab from Load more", async () => {
+      const entries = Array.from({ length: 50 }, (_, i) => ({ path: `e${i}.age`, name: `e${i}` }));
+      when("list_entries", page(entries, { hasMore: true, total: 60 }));
+      const wrapper = mountPage();
+      await flushPromises();
+      await scrollWindow(1700);
+      const more = findLoadMore(wrapper);
+      await more.trigger("focus");
+      await scrollWindow(0);
+      const last = wrapper.get('li[aria-posinset="50"] [role="button"]');
+      await more.trigger("blur", { relatedTarget: last.element });
+      expect(wrapper.get('li[aria-posinset="50"] [role="button"]').element).toBe(last.element);
+    });
+
+    it("bounds mounted rows across pages and preserves focus and Tab targets", async () => {
+      const entries = Array.from({ length: 200 }, (_, i) => ({ path: `e${i}.age`, name: `e${i}` }));
+      when("list_entries", page(entries.slice(0, 50), { total: 200, hasMore: true }));
+      const wrapper = mountPage();
+      await flushPromises();
+      for (const offset of [50, 100, 150]) {
+        when(
+          "list_entries",
+          page(entries.slice(offset, offset + 50), { total: 200, hasMore: offset < 150 }),
+        );
+        await findLoadMore(wrapper).trigger("click");
+        await flushPromises();
+      }
+
+      const focused = wrapper.get('li[aria-posinset="5"] [role="button"]');
+      await focused.trigger("focus");
+      await scrollWindow(7500);
+      expect(wrapper.findAll("li").length).toBeLessThan(50);
+      expect(wrapper.get('li[aria-posinset="4"]').text()).toBe("e3");
+      expect(wrapper.get('li[aria-posinset="6"]').text()).toBe("e5");
+      expect(wrapper.find('li[aria-posinset="10"]').exists()).toBe(false);
+      const next = wrapper.get('li[aria-posinset="6"] [role="button"]');
+      await focused.trigger("blur", { relatedTarget: next.element });
+      expect(wrapper.get('li[aria-posinset="6"] [role="button"]').element).toBe(next.element);
+      await next.trigger("focus");
+      await next.trigger("blur");
+      expect(wrapper.find('li[aria-posinset="5"]').exists()).toBe(false);
+      await wrapper.get('li[aria-posinset="151"] [role="button"]').trigger("click");
+      expect(mockPush).toHaveBeenCalledWith({ name: "entry", params: { pathMatch: "e150.age" } });
     });
 
     it("resets to page 0 when the query changes (replaces, does not append)", async () => {
@@ -605,11 +735,13 @@ describe("EntryListPage", () => {
       });
       const wrapper = mountPage();
       await flushPromises();
+      await scrollWindow(80);
 
       await wrapper.find('input[type="search"]').setValue("foo");
       await flushPromises();
       vi.advanceTimersByTime(150);
       await flushPromises();
+      expect(window.scrollTo).toHaveBeenCalledWith(0, 0);
       expect(wrapper.text()).toContain("foo-x");
 
       await wrapper.find('input[type="search"]').setValue("foobar");
@@ -668,6 +800,23 @@ describe("EntryListPage", () => {
       expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "sync_repo")).toHaveLength(2);
       expect(wrapper.findAll("li")).toHaveLength(1);
       expect(wrapper.get("li").text()).toBe("github-token");
+    });
+
+    it("does not fetch or scroll after a pull finishes on a different page", async () => {
+      let finish!: (value: unknown) => void;
+      when("sync_repo", new Promise((done) => (finish = done)));
+      const wrapper = mountPage();
+      await flushPromises();
+      const pull = (wrapper.vm as unknown as { syncRepo: () => Promise<void> }).syncRepo();
+      await flushPromises();
+      await wrapper.get('input[type="search"]').setValue("pending");
+      wrapper.unmount();
+      await scrollWindow(240);
+      vi.mocked(window.scrollTo).mockClear();
+      finish({ kind: "fast_forwarded", changed: true, head: "abc", authenticity: { mode: "off" } });
+      await pull;
+      expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "search_entries")).toBe(false);
+      expect(window.scrollTo).not.toHaveBeenCalled();
     });
 
     it("shows 'Already up to date' when no changes", async () => {
@@ -901,6 +1050,20 @@ describe("EntryListPage", () => {
     function countListCalls(): number {
       return vi.mocked(invoke).mock.calls.filter((c) => c[0] === "list_entries").length;
     }
+
+    it("keeps focus pinned by path when a sync inserts earlier entries", async () => {
+      const entries = Array.from({ length: 50 }, (_, i) => ({ path: `e${i}.age`, name: `e${i}` }));
+      when("list_entries", page(entries));
+      const wrapper = mountPage();
+      await flushPromises();
+      const focused = wrapper.get('li[aria-posinset="5"] [role="button"]');
+      await focused.trigger("focus");
+      when("list_entries", page([...sampleEntries, ...entries.slice(0, 47)]));
+      syncOutcomeHandler()({ payload: { kind: "fast_forwarded", changed: true } });
+      await flushPromises();
+      await scrollWindow(1700);
+      expect(wrapper.get('li[aria-posinset="8"] [role="button"]').element).toBe(focused.element);
+    });
 
     it("refreshes the list on a fast-forward foreground sync", async () => {
       mountPage();
