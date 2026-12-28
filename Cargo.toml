@@ -69,7 +69,7 @@ pgp = "0.22"
 # RNG + SmallVec for rpgp's key-generation and MessageBuilder paths (builder
 # methods take `&mut impl CryptoRng`; preferred-algorithm lists are SmallVec).
 rand = "0.8"
-smallvec = "1"
+smallvec = "2"
 # At-rest AEAD for local private files (repo.json, identity). AES-256-GCM gives
 # confidentiality + integrity in one op with a random symmetric master key.
 aes-gcm = "0.11"
